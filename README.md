@@ -19,6 +19,33 @@ kept in IndexedDB and survive a reload, a crash or a closed tab.
 
 ---
 
+## Screenshots
+
+All phone views are 390×844; the session shown is the built-in demo drive
+(Stuttgart loop with matching and mismatching reports).
+
+| Home | Live logging |
+|:---:|:---:|
+| ![Home screen](screenshots/01-home-mobile.png) | ![Live logging with track and mismatch segment](screenshots/02-live-mobile.png) |
+| Start / resume sessions, import raw logs | FIX status, speed, accuracy, live track (blue) with an open mismatch segment (red) |
+
+| Sign sheet | ADAS sheet |
+|:---:|:---:|
+| ![Sign selection sheet](screenshots/03-sign-sheet-mobile.png) | ![ADAS display sheet](screenshots/04-adas-sheet-mobile.png) |
+| StVO sign groups: limits, end of limits, zones, Autobahn/other, no sign | What the display showed: value, none, unlimited or Skip, plus presets |
+
+| Live, landscape phone | Review |
+|:---:|:---:|
+| ![Live screen on a landscape phone](screenshots/05-live-landscape.png) | ![Review screen with stats and map](screenshots/06-review-mobile.png) |
+| Compact layout keeps the map usable at 390 px height | Session stats, track + mismatch segments, marker table with verdicts |
+
+| Review: exports | Exported dashboard report (desktop) |
+|:---:|:---:|
+| ![Review export buttons](screenshots/07-review-export-mobile.png) | ![Standalone dashboard export](screenshots/08-dashboard-desktop.png) |
+| KML, markers CSV, summary, dashboard HTML, raw JSONL, share-all | Self-contained offline report: map, stats, bucket table, filterable markers |
+
+---
+
 ## Deploy to GitHub Pages
 
 In this repository deployment is automatic: pushing to `main` runs

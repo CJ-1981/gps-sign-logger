@@ -39,7 +39,8 @@ jobs:
       - name: Stage the static site (without repo/CI metadata)
         run: |
           mkdir _site
-          rsync -a --exclude='.git' --exclude='.github' --exclude='_site' ./ _site/
+          rsync -a --exclude='.git' --exclude='.github' --exclude='_site' \
+            --exclude='screenshots' ./ _site/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GPS Sign Logger</title>
+<meta name="description" content="Phone-based ground-truth logger for ADAS speed-sign recognition tests.">
+<meta name="theme-color" content="#0f1720">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="styles.css?v=1.0.2">
+</head>
+<body>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◎</span>
+      <div class="brand-text"><strong>GPS Sign Logger</strong><span class="ver">web</span></div>
+    </div>
+    <div class="top-actions">
+      <span id="offline-badge" class="offline-badge hidden">offline</span>
+      <button id="btn-help" class="icon-btn" aria-label="Help" title="Help (F1)">?</button>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ---------------------------------------------------------- home -->
+    <section id="screen-home" class="screen">
+      <div class="hero">
+        <h1>Record speed-sign ground truth</h1>
+        <p>Uses this phone's GNSS as the position source. Nothing is uploaded &mdash;
+          sessions stay in this browser until you export them.</p>
+      </div>
+
+      <div class="card start-card">
+        <label for="session-name">Session name</label>
+        <input id="session-name" autocomplete="off" spellcheck="false">
+        <button id="btn-start" class="btn primary xl wide">Start logging</button>
+        <button id="btn-demo" class="btn ghost wide">Try a demo drive</button>
+        <p class="hint">You will be asked for location permission. Keep the page open
+          while logging; the screen is kept awake where the browser allows it.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Recent sessions</h2>
+          <div class="head-actions">
+            <button id="btn-import" class="btn small ghost">Import raw&hellip;</button>
+            <input id="import-file" type="file" accept=".jsonl,.txt,application/json" hidden>
+          </div>
+        </div>
+        <div id="session-list" class="session-list"></div>
+      </div>
+
+      <p class="footnote">v1.0.0-web &middot; core model from desktop GPS Logger 1.11.2 &middot;
+        data never leaves this device</p>
+    </section>
+
+    <!-- ---------------------------------------------------------- live -->
+    <section id="screen-live" class="screen hidden">
+      <div class="status">
+        <div class="status-row1">
+          <span id="fix-pill" class="fix-pill waiting">WAITING</span>
+          <span id="live-speed" class="speed">--<small>km/h</small></span>
+          <span id="live-acc" class="chip">&plusmn;-- m</span>
+        </div>
+        <div class="status-row2">
+          <span id="live-time" title="Session duration">00:00:00</span>
+          <span id="live-dist" title="Track distance">0.00 km</span>
+          <button id="live-markers" class="link-btn" title="Show markers">0 markers</button>
+          <span id="key-buffer" class="key-buffer hidden"></span>
+        </div>
+      </div>
+
+      <div class="map-wrap">
+        <div id="map"></div>
+        <button id="btn-follow" class="map-btn on" title="Follow position" aria-pressed="true">◎</button>
+        <div id="map-note" class="map-note hidden"></div>
+      </div>
+
+      <div class="actionbar">
+        <button id="btn-undo" class="round" title="Undo last marker (Ctrl+Z)">
+          <span aria-hidden="true">↩</span><em>Undo</em>
+        </button>
+        <button id="btn-report" class="report-btn" title="Report a sign (R)">
+          <strong>REPORT</strong><span>SIGN</span>
+        </button>
+        <button id="btn-note" class="round" title="Add remark (M)">
+          <span aria-hidden="true">✎</span><em>Note</em>
+        </button>
+      </div>
+
+      <div class="live-footer">
+        <button id="btn-stop" class="btn danger wide">Stop logging</button>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------------- review -->
+    <section id="screen-review" class="screen hidden">
+      <div class="review-head">
+        <div>
+          <h1 id="review-title">&nbsp;</h1>
+          <p id="review-sub" class="sub"></p>
+        </div>
+        <button id="btn-review-close" class="icon-btn" aria-label="Back to home">✕</button>
+      </div>
+
+      <div id="review-stats" class="stats-grid"></div>
+
+      <div class="review-map-wrap">
+        <div id="review-map" class="review-map"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Markers</h2>
+          <span id="review-marker-count" class="muted"></span>
+        </div>
+        <div id="review-markers" class="marker-list"></div>
+      </div>
+
+      <div class="card">
+        <h2>Export</h2>
+        <div class="export-grid">
+          <button class="btn" data-export="kml">KML</button>
+          <button class="btn" data-export="csv">Markers CSV</button>
+          <button class="btn" data-export="summary">Summary</button>
+          <button class="btn" data-export="dashboard">Dashboard HTML</button>
+          <button class="btn" data-export="raw">Raw JSONL</button>
+          <button class="btn primary" data-export="all">Share all</button>
+        </div>
+        <p class="hint" id="export-hint">Files are generated in the browser from the raw
+          fix/event layer. On phones, &ldquo;Share&rdquo; is used when available.</p>
+      </div>
+
+      <div class="card review-actions">
+        <button id="btn-review-resume" class="btn ghost hidden">Resume logging</button>
+        <button id="btn-review-delete" class="btn danger ghost">Delete session</button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="backdrop" class="backdrop hidden"></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<!-- ------------------------------------------------------ sign sheet -->
+<section id="sheet-sign" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sign-title">
+  <div class="sheet-head">
+    <div>
+      <h2 id="sign-title">Which sign did you pass?</h2>
+      <p id="sign-capture" class="sub"></p>
+    </div>
+    <button class="icon-btn sheet-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body">
+    <label class="note-label" for="sign-remark">Note for this sign (optional)</label>
+    <textarea id="sign-remark" rows="1" placeholder="e.g. sign partially hidden"></textarea>
+    <div id="sign-groups"></div>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------ ADAS sheet -->
+<section id="sheet-adas" class="sheet" role="dialog" aria-modal="true" aria-labelledby="adas-title">
+  <div class="sheet-head">
+    <div>
+      <h2 id="adas-title">What did the ADAS display show?</h2>
+      <p id="adas-sign" class="sub"></p>
+    </div>
+    <button class="icon-btn sheet-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="adas-quick">
+      <button class="btn" data-adas="none">none</button>
+      <button class="btn" data-adas="unlimited">unlimited</button>
+      <button class="btn ghost" id="btn-adas-skip">Skip</button>
+    </div>
+    <div class="adas-input-row">
+      <input id="adas-value" type="text" inputmode="numeric" pattern="[0-9]*"
+             maxlength="3" placeholder="value" aria-label="ADAS value in km/h">
+      <span class="unit">km/h</span>
+      <button id="btn-adas-ok" class="btn primary">Save</button>
+    </div>
+    <div class="adas-presets" id="adas-presets"></div>
+    <label class="note-label" for="adas-remark">Note about the display (optional)</label>
+    <textarea id="adas-remark" rows="1" placeholder="e.g. value flickered, from map data"></textarea>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------ note sheet -->
+<section id="sheet-note" class="sheet" role="dialog" aria-modal="true" aria-labelledby="note-title">
+  <div class="sheet-head">
+    <div><h2 id="note-title">Remark</h2><p id="note-capture" class="sub"></p></div>
+    <button class="icon-btn sheet-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body">
+    <textarea id="note-text" rows="3" placeholder="What did you observe?"></textarea>
+    <button id="btn-note-save" class="btn primary wide">Save remark</button>
+  </div>
+</section>
+
+<!-- --------------------------------------------------- markers sheet -->
+<section id="sheet-markers" class="sheet" role="dialog" aria-modal="true" aria-labelledby="markers-title">
+  <div class="sheet-head">
+    <div><h2 id="markers-title">Session markers</h2><p id="markers-sub" class="sub"></p></div>
+    <button class="icon-btn sheet-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div id="markers-list" class="marker-list"></div>
+    <div class="sheet-actions">
+      <button id="btn-undo-sheet" class="btn ghost">Undo last</button>
+      <button id="btn-clear-markers" class="btn danger ghost">Clear all</button>
+    </div>
+  </div>
+</section>
+
+<!-- ---------------------------------------------------- confirm sheet -->
+<section id="sheet-confirm" class="sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+  <div class="sheet-head">
+    <div><h2 id="confirm-title">Are you sure?</h2><p id="confirm-body" class="sub"></p></div>
+    <button class="icon-btn sheet-close" aria-label="Cancel">✕</button>
+  </div>
+  <div class="sheet-body">
+    <button id="confirm-yes" class="btn danger wide">Confirm</button>
+    <button class="btn ghost wide sheet-close">Cancel</button>
+  </div>
+</section>
+
+<!-- ------------------------------------------------------- help sheet -->
+<section id="sheet-help" class="sheet" role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="sheet-head">
+    <div><h2 id="help-title">GPS Sign Logger &mdash; help</h2><p class="sub">Works offline once loaded</p></div>
+    <button class="icon-btn sheet-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body help">
+    <h3>Capture flow</h3>
+    <ol>
+      <li>Press <b>REPORT SIGN</b> the moment you pass a sign &mdash; the position is
+        snapshotted at that instant, even if you take a few seconds to pick the sign.</li>
+      <li>Pick the sign (rows: limit, end of limit, zones, Autobahn/other, no sign).</li>
+      <li>Pick what the ADAS display showed: a value, <b>none</b>, <b>unlimited</b>,
+        or <b>Skip</b>. Notes on either step are kept.</li>
+    </ol>
+    <h3>Sign codes</h3>
+    <ul>
+      <li><b>Z274-x</b> speed limit x, <b>Z278-x</b> end of limit x</li>
+      <li><b>Z274.1-x</b> / <b>Z274.2-x</b> zone begin / end</li>
+      <li><b>Z282</b> end of all restrictions, <b>Z330.1/2</b> Autobahn begin/end,
+        <b>Z331.1/2</b> motor road begin/end</li>
+      <li><b>No sign</b> flags phantom limits when the display shows a value</li>
+    </ul>
+    <h3>Keyboard (desktop / with a keyboard)</h3>
+    <p class="kbd-table">
+      <b>50</b> + Enter &rarr; limit 50 &middot; <b>50</b> + Shift+Enter &rarr; end of 50<br>
+      <b>10/20/30</b> + Ctrl+Enter &rarr; zone begin &middot; + Ctrl+Shift+Enter &rarr; zone end<br>
+      <b>U</b> unlimited &middot; <b>B</b>/Shift+B Autobahn begin/end &middot;
+      <b>K</b>/Shift+K motor road begin/end &middot; <b>N</b> no sign<br>
+      <b>M</b> remark &middot; <b>Ctrl+Z</b> undo &middot; <b>R</b> report &middot; <b>F1</b> this help<br>
+      In the ADAS sheet: <b>value</b> + Enter, <b>N</b> none, <b>U</b> unlimited, Esc skip.
+    </p>
+    <h3>Position quality</h3>
+    <p>Phone GNSS is typically accurate to 5&ndash;15 m &mdash; less precise than a USB
+      receiver. The app shows the live accuracy and refuses captures when the fix is
+      older than 5 s or worse than 150 m. Accuracy is stored with every marker and
+      exported in the CSV/KML.</p>
+    <h3>Data</h3>
+    <p>Every fix and every add/undo/clear event is stored in IndexedDB immediately,
+      so a reload or crash does not lose the session; reopen the app to resume. KML,
+      CSV, summary, dashboard and the raw JSONL are generated at export time from
+      that raw layer. Nothing is uploaded.</p>
+    <h3>Browser support</h3>
+    <p>Phone GPS works in Safari (iOS 15+) and Chrome (Android). Wake-lock and file
+      sharing are used where supported. Web Serial is not needed &mdash; this version
+      uses the phone's location, not a USB receiver.</p>
+  </div>
+</section>
+
+<script src="vendor/leaflet.js?v=1.0.2"></script>
+<script type="module" src="js/app.js?v=1.0.2"></script>
+</body>
+</html>

@@ -1,0 +1,1921 @@
+/*
+ * GPS Sign Logger - web app shell.
+ *
+ * Position source: navigator.geolocation (phone GNSS). All processing and
+ * storage stay client-side; KML/CSV/summary/dashboard are generated at export
+ * time from the raw fix + event layer kept in IndexedDB.
+ */
+
+import {
+  SIGN_GROUPS, SPEED_VALUES,
+  adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
+  formatLength, computeStats, buildKml, buildMarkersCsv, buildSummary,
+  buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
+  sessionNameFor,
+} from './core.js';
+import { store, replayMarkers, deriveTrack } from './storage.js';
+import { buildDashboardHtml } from './dashboard.js';
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => [...document.querySelectorAll(sel)];
+const params = new URLSearchParams(location.search);
+const NO_TILES = params.get('notiles') === '1';
+
+/* ------------------------------------------------------------------ state */
+
+const SIGN_INDEX = new Map();
+for (const group of SIGN_GROUPS) {
+  for (const button of group.buttons) {
+    SIGN_INDEX.set(button.sign, { ...button, category: group.category });
+  }
+}
+
+const state = {
+  session: null,
+  fixes: [],
+  events: [],
+  markers: [],
+  track: [],
+  fixSeq: 1,
+  eventSeq: 1,
+  distanceM: 0,
+
+  watchId: null,
+  geoError: null,
+  lastFix: null,
+  lastAccepted: null,
+  speedKmh: null,
+  derivedSpeeds: [],
+  fixState: 'waiting',
+
+  liveMap: null,
+  mapTrack: null,
+  mapSegments: null,
+  mapMarkers: null,
+  markerLayers: new Map(),
+  posMarker: null,
+  accCircle: null,
+  follow: true,
+  mapFitted: false,
+  derivedTimer: 0,
+
+  captureFix: null,
+  pendingSign: null,
+  keyBuffer: '',
+  keyTimer: null,
+  openSheet: null,
+  confirmCb: null,
+
+  demoTimer: null,
+  demoRoute: null,
+  demoIndex: 0,
+
+  review: null,
+  reviewMap: null,
+  reviewLayers: new Map(),
+
+  wakeLock: null,
+  storageWarned: false,
+  tileErrorShown: false,
+  geoWatchdog: null,
+};
+
+/* ---------------------------------------------------------------- helpers */
+
+function div(className, text) {
+  const el = document.createElement('div');
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function uid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function vibrate(pattern) {
+  try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
+}
+
+function toast(message, type = '', ms = 2600) {
+  const el = div('toast' + (type ? ' ' + type : ''), message);
+  $('#toasts').appendChild(el);
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 250);
+  }, ms);
+  return el;
+}
+
+function storageError(err) {
+  console.error('Storage write failed', err);
+  if (!state.storageWarned) {
+    state.storageWarned = true;
+    toast('Storage write failed - data may not survive a reload. Export soon.', 'warn', 6000);
+  }
+}
+
+function markerColor(m) {
+  return signColorHex(m.sign)
+    || { no_sign: '#333333', autobahn: '#ff6600', remark: '#00aa00' }[m.category]
+    || '#0b6bcb';
+}
+
+function verdictOf(m) {
+  return reportVerdict(m.sign, m.adas);
+}
+
+function nowForSession() {
+  if (state.session?.demo && state.lastFix) return state.lastFix.t;
+  return Date.now();
+}
+
+const isLive = () => !!state.session && state.session.status === 'active';
+
+function speedKmhOf(fix) {
+  if (fix && fix.speed !== null && fix.speed !== undefined && Number.isFinite(fix.speed)) {
+    return fix.speed * 3.6;
+  }
+  return state.speedKmh;
+}
+
+function captureLine(fix) {
+  const parts = [`fix ${fmtLocal(fix.t).slice(11)}`];
+  if (fix.acc !== null && fix.acc !== undefined) parts.push(`\u00b1${Math.round(fix.acc)} m`);
+  const kmh = speedKmhOf(fix);
+  if (kmh !== null && kmh !== undefined) parts.push(`${Math.round(kmh)} km/h`);
+  return parts.join('  \u00b7  ');
+}
+
+/* ----------------------------------------------------------------- canvas */
+
+function showScreen(name) {
+  for (const el of $$('.screen')) el.classList.add('hidden');
+  $('#screen-' + name).classList.remove('hidden');
+  document.body.classList.toggle('on-live', name === 'live');
+  closeAllSheets();
+  if (name === 'live') setTimeout(() => state.liveMap?.invalidateSize(), 60);
+  if (name === 'review') setTimeout(() => state.reviewMap?.invalidateSize(), 80);
+}
+
+/* ----------------------------------------------------------------- sheets */
+
+const sheetById = id => document.getElementById(id);
+
+function showSheet(el) {
+  closeAllSheets({ abort: false });   // switching sheets keeps the pending capture
+  el.classList.add('open');
+  el.removeAttribute('inert');
+  el.removeAttribute('aria-hidden');
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  $('#backdrop').classList.remove('hidden');
+  $('.app').setAttribute('inert', '');   // trap focus + input inside the sheet
+  state.openSheet = el;
+}
+
+function closeSheet(el, { abort = true } = {}) {
+  if (!el) return;
+  el.classList.remove('open');
+  el.setAttribute('inert', '');
+  el.setAttribute('aria-hidden', 'true');
+  if (state.openSheet === el) state.openSheet = null;
+  if (abort && (el.id === 'sheet-sign' || el.id === 'sheet-adas')) {
+    state.captureFix = null;
+    state.pendingSign = null;
+  }
+  if (!document.querySelector('.sheet.open')) {
+    $('#backdrop').classList.add('hidden');
+    $('.app').removeAttribute('inert');
+  }
+}
+
+function closeAllSheets({ abort = true } = {}) {
+  for (const el of $$('.sheet.open')) closeSheet(el, { abort });
+}
+
+function showConfirm({ title, body, yes = 'Confirm', danger = true, onYes }) {
+  $('#confirm-title').textContent = title;
+  $('#confirm-body').textContent = body || '';
+  const btn = $('#confirm-yes');
+  btn.textContent = yes;
+  btn.className = 'btn wide ' + (danger ? 'danger' : 'primary');
+  state.confirmCb = onYes;
+  showSheet(sheetById('sheet-confirm'));
+}
+
+/* ------------------------------------------------------------- sign sheets */
+
+function renderSignGroups() {
+  const root = $('#sign-groups');
+  if (root.dataset.ready) return;
+  for (const group of SIGN_GROUPS) {
+    const section = div('sign-group');
+    const head = document.createElement('h3');
+    const swatch = div('swatch');
+    swatch.style.background = group.color;
+    head.append(swatch, document.createTextNode(group.title));
+    const grid = div('sign-grid');
+    for (const button of group.buttons) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sign-btn'
+        + (group.category === 'end_limit' ? ' end' : '')
+        + (group.category === 'zone' ? ' zone' : '')
+        + (group.category === 'autobahn' ? ' other' : '')
+        + (group.category === 'no_sign' ? ' wide-btn' : '');
+      b.textContent = button.text;
+      b.title = button.tip;
+      b.dataset.sign = button.sign;
+      b.dataset.label = button.label;
+      b.dataset.category = group.category;
+      grid.appendChild(b);
+    }
+    section.append(head, grid);
+    root.appendChild(section);
+  }
+  root.dataset.ready = '1';
+}
+
+function renderAdasPresets() {
+  const root = $('#adas-presets');
+  for (const v of [30, 50, 60, 70, 80, 90, 100, 110, 120, 130]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn';
+    b.textContent = String(v);
+    b.dataset.value = String(v);
+    root.appendChild(b);
+  }
+}
+
+function openReport() {
+  if (!isLive()) return;
+  const fix = state.lastAccepted;
+  if (!fix) {
+    toast('No GPS fix yet - wait for FIX OK', 'warn');
+    return;
+  }
+  const age = nowForSession() - fix.t;
+  if (age > 5000) {
+    toast('Last fix is stale - wait for FIX OK', 'warn');
+    return;
+  }
+  if (fix.acc !== null && fix.acc !== undefined && fix.acc > 150) {
+    toast(`Accuracy \u00b1${Math.round(fix.acc)} m is too poor - wait for a better fix`, 'warn', 3600);
+    return;
+  }
+  state.captureFix = fix;
+  state.pendingSign = null;
+  $('#sign-remark').value = '';
+  $('#sign-capture').textContent = captureLine(fix);
+  showSheet(sheetById('sheet-sign'));
+}
+
+function chooseSignDef(def) {
+  if (!def) return;
+  if (!state.captureFix) {
+    toast('Capture expired - report the sign again', 'warn');
+    closeAllSheets();
+    return;
+  }
+  state.pendingSign = def;
+  $('#adas-sign').textContent = `${def.label} [${def.sign || 'no sign'}]  \u00b7  `
+    + captureLine(state.captureFix);
+  $('#adas-value').value = '';
+  $('#adas-remark').value = '';
+  showSheet(sheetById('sheet-adas'));
+  if (window.matchMedia('(pointer: fine)').matches) {
+    setTimeout(() => $('#adas-value').focus(), 260);
+  }
+}
+
+async function commitAdas(adas) {
+  const p = state.pendingSign;
+  const fix = state.captureFix;
+  if (!p || !fix) {
+    closeAllSheets();
+    return;
+  }
+  const signRemark = $('#sign-remark').value.trim();
+  const adasRemark = $('#adas-remark').value.trim();
+  const text = [signRemark, adasRemark].filter(Boolean).join(' | ');
+  const marker = createMarker(fix, p, adas, text);
+  closeAllSheets();
+  state.captureFix = null;
+  state.pendingSign = null;
+  await commitMarker(marker);
+}
+
+function commitAdasFromInput() {
+  const raw = $('#adas-value').value.trim();
+  if (!raw) {
+    toast('Enter a value, or pick none / unlimited / Skip', 'warn');
+    return;
+  }
+  const value = parseInt(raw, 10);
+  if (!Number.isFinite(value) || value < 1 || value > 999) {
+    toast('Invalid ADAS value', 'warn');
+    return;
+  }
+  commitAdas(value);
+}
+
+/* ---------------------------------------------------------------- markers */
+
+function createMarker(fix, def, adas, text) {
+  let label = def.label;
+  if (adas !== null && adas !== undefined) label += `  |  ADAS: ${adasText(adas)}`;
+  return {
+    id: uid(),
+    category: def.category,
+    sign: def.sign,
+    label,
+    text: text || '',
+    lat: fix.lat,
+    lon: fix.lon,
+    t: fix.t,
+    time: fmtLocal(fix.t),
+    time_utc: fmtUtc(fix.t),
+    speed_kmh: speedKmhOf(fix),
+    acc: fix.acc,
+    adas: adas === undefined ? null : adas,
+  };
+}
+
+async function commitMarker(marker) {
+  state.markers.push(marker);
+  await appendEvent({
+    type: 'add', marker,
+    t: marker.t, time: marker.time, time_utc: marker.time_utc,
+    lat: marker.lat, lon: marker.lon, acc: marker.acc,
+    speed_kmh: marker.speed_kmh, sign: marker.sign,
+    category: marker.category, label: marker.label,
+    text: marker.text, adas: marker.adas,
+  });
+  addMarkerToLiveMap(marker);
+  updateMarkerUI();
+  scheduleDerived();
+  if (!state.session?.demo) {
+    toast('\u2713 ' + marker.label, '', 2800);
+    vibrate([35, 25, 55]);
+  }
+  persistSessionProgress();
+}
+
+async function undoMarker() {
+  if (!isLive()) return;
+  const marker = state.markers.pop();
+  if (!marker) {
+    toast('No marker to undo', 'warn');
+    return;
+  }
+  await appendEvent({ type: 'undo', markerId: marker.id, t: nowForSession() });
+  const layer = state.markerLayers.get(marker.id);
+  if (layer) {
+    state.mapMarkers.removeLayer(layer);
+    state.markerLayers.delete(marker.id);
+  }
+  updateMarkerUI();
+  scheduleDerived();
+  persistSessionProgress();
+  toast('\u21a9 Undone: ' + marker.label, 'undo', 3000);
+  vibrate(25);
+}
+
+async function clearMarkers() {
+  if (!isLive()) return;
+  const n = state.markers.length;
+  if (!n) {
+    toast('No markers to clear', 'warn');
+    return;
+  }
+  showConfirm({
+    title: 'Clear all markers?',
+    body: `${n} marker(s) will be removed from the session. The raw event log keeps the fact that they were cleared.`,
+    yes: 'Clear all markers',
+    onYes: async () => {
+      await appendEvent({ type: 'clear_all', t: nowForSession() });
+      state.markers.length = 0;
+      state.mapMarkers?.clearLayers();
+      state.markerLayers.clear();
+      updateMarkerUI();
+      scheduleDerived();
+      persistSessionProgress();
+      toast('All markers cleared');
+      vibrate(40);
+    },
+  });
+}
+
+function openNote() {
+  if (!isLive()) return;
+  const fix = state.lastAccepted;
+  if (!fix) {
+    toast('No GPS fix yet - wait for FIX OK', 'warn');
+    return;
+  }
+  if (nowForSession() - fix.t > 5000) {
+    toast('Last fix is stale - wait for FIX OK', 'warn');
+    return;
+  }
+  state.captureFix = fix;
+  $('#note-text').value = '';
+  $('#note-capture').textContent = captureLine(fix);
+  showSheet(sheetById('sheet-note'));
+  if (window.matchMedia('(pointer: fine)').matches) {
+    setTimeout(() => $('#note-text').focus(), 260);
+  }
+}
+
+async function saveNote() {
+  const text = $('#note-text').value.trim();
+  if (!text) {
+    toast('Remark is empty', 'warn');
+    return;
+  }
+  const fix = state.captureFix;
+  if (!fix) {
+    closeAllSheets();
+    return;
+  }
+  const marker = createMarker(fix,
+    { sign: '', label: 'Remark', category: 'remark' }, null, text);
+  closeAllSheets();
+  state.captureFix = null;
+  await commitMarker(marker);
+}
+
+/* ------------------------------------------------------------ geo + fixes */
+
+const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };
+
+function startGeo() {
+  if (state.watchId !== null) return;
+  if (!navigator.geolocation) {
+    setFixState('bad', 'NO GPS API');
+    toast('This browser has no geolocation API.', 'warn', 5000);
+    return;
+  }
+  setFixState('waiting', 'SEARCHING');
+  state.geoError = null;
+
+  // Surface a blocked permission immediately; some browsers do not deliver
+  // an error callback when the permission was already denied.
+  if (navigator.permissions?.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then(permission => {
+      if (permission.state === 'denied' && isLive() && !state.lastFix) {
+        state.geoError = 'denied';
+        setFixState('bad', 'NO PERMISSION');
+        toast('Location is blocked for this page. Allow it in the browser '
+          + 'settings, then tap the status pill to retry.', 'warn', 7000);
+      }
+    }).catch(() => { /* unsupported query */ });
+  }
+
+  // If nothing arrives, say so instead of showing SEARCHING forever.
+  clearTimeout(state.geoWatchdog);
+  state.geoWatchdog = setTimeout(() => {
+    if (isLive() && !state.lastFix) {
+      setFixState('bad', 'NO FIX');
+      toast('No position yet - check location permission and that you are outdoors.', 'warn', 6000);
+    }
+  }, 15000);
+
+  try {
+    state.watchId = navigator.geolocation.watchPosition(onFix, onGeoError, GEO_OPTS);
+  } catch (err) {
+    onGeoError(err);
+  }
+}
+
+function stopGeo() {
+  clearTimeout(state.geoWatchdog);
+  state.geoWatchdog = null;
+  if (state.watchId !== null) {
+    navigator.geolocation.clearWatch(state.watchId);
+    state.watchId = null;
+  }
+}
+
+function onGeoError(err) {
+  clearTimeout(state.geoWatchdog);
+  state.geoWatchdog = null;
+  const code = err && err.code;
+  if (code === 1) {
+    state.geoError = 'denied';
+    stopGeo();
+    setFixState('bad', 'NO PERMISSION');
+    toast('Location permission denied. Allow location for this site, then tap the status pill.', 'warn', 7000);
+  } else if (code === 2) {
+    state.geoError = 'unavailable';
+    setFixState('bad', 'NO FIX');
+  } else {
+    state.geoError = 'timeout';
+    setFixState('waiting', 'SEARCHING');
+  }
+}
+
+function onFix(pos) {
+  if (!isLive()) return;
+  const c = pos.coords || {};
+  if (!Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
+  const t = Number.isFinite(pos.timestamp) && pos.timestamp > 0 ? pos.timestamp : Date.now();
+  if (state.lastFix && t <= state.lastFix.t) return;
+
+  const acc = Number.isFinite(c.accuracy) ? c.accuracy : null;
+  const poor = acc !== null && acc > 150;
+  let jump = false;
+  if (!poor && state.lastAccepted) {
+    const dt = (t - state.lastAccepted.t) / 1000;
+    if (dt > 0.3) {
+      const d = haversineM(state.lastAccepted.lat, state.lastAccepted.lon,
+        c.latitude, c.longitude);
+      if (d / dt > 111.1) jump = true;   // > 400 km/h: GPS jump
+    }
+  }
+
+  const fix = {
+    sessionId: state.session.id,
+    seq: state.fixSeq++,
+    t,
+    lat: c.latitude,
+    lon: c.longitude,
+    acc,
+    alt: Number.isFinite(c.altitude) ? c.altitude : null,
+    speed: Number.isFinite(c.speed) ? c.speed : null,
+    heading: Number.isFinite(c.heading) ? c.heading : null,
+  };
+  if (jump) fix.jump = true;
+  if (poor) fix.poor = true;
+  acceptFix(fix);
+}
+
+function acceptFix(fix) {
+  clearTimeout(state.geoWatchdog);
+  state.geoWatchdog = null;
+  state.lastFix = fix;
+  state.fixes.push(fix);
+  store.appendFix(fix).catch(storageError);
+  state.geoError = null;
+
+  let speedKmh = fix.speed !== null && fix.speed !== undefined ? fix.speed * 3.6 : null;
+
+  if (!fix.jump && !fix.poor) {
+    if (state.lastAccepted) {
+      const dt = (fix.t - state.lastAccepted.t) / 1000;
+      if (dt > 0.3) {
+        const d = haversineM(state.lastAccepted.lat, state.lastAccepted.lon, fix.lat, fix.lon);
+        if (d < 5000) state.distanceM += d;
+        if (dt > 0.5) {
+          const derived = d / dt * 3.6;
+          if (derived < 400) {
+            state.derivedSpeeds.push(derived);
+            if (state.derivedSpeeds.length > 3) state.derivedSpeeds.shift();
+          }
+        }
+      }
+    }
+    if (speedKmh === null && state.derivedSpeeds.length) {
+      const sorted = [...state.derivedSpeeds].sort((a, b) => a - b);
+      speedKmh = sorted[Math.floor(sorted.length / 2)];
+    }
+    state.track.push({ lat: fix.lat, lon: fix.lon, alt: fix.alt, t: fix.t, acc: fix.acc });
+    state.lastAccepted = fix;
+  }
+
+  if (speedKmh !== null) state.speedKmh = speedKmh;
+
+  updateLiveUI();
+  updateMapPosition(fix);
+
+  if (state.markers.length) scheduleDerived();
+  else if (!fix.jump && !fix.poor) state.mapTrack?.addLatLng([fix.lat, fix.lon]);
+
+  if (state.fixSeq % 10 === 1) persistSessionProgress();
+}
+
+function setFixState(kind, text) {
+  state.fixState = kind;
+  const pill = $('#fix-pill');
+  pill.textContent = text;
+  pill.className = 'fix-pill ' + (kind === 'ok' ? 'ok' : kind === 'bad' ? 'bad' : 'waiting');
+}
+
+function updateLiveUI() {
+  const last = state.lastFix;
+  const age = last ? nowForSession() - last.t : Infinity;
+  const fresh = last && age <= 3000;
+  const speed = fresh && state.speedKmh !== null && Number.isFinite(state.speedKmh)
+    ? Math.round(state.speedKmh) : null;
+  $('#live-speed').innerHTML = `${speed === null ? '--' : speed}<small>km/h</small>`;
+  $('#live-acc').textContent = fresh && last.acc !== null
+    ? `\u00b1${Math.round(last.acc)} m`
+    : '\u00b1-- m';
+  if (last && last.poor) setFixState('bad', 'POOR FIX');
+  else if (last && fresh) setFixState('ok', 'FIX OK');
+  else if (last) setFixState('bad', 'NO SIGNAL');
+  else if (state.geoError === 'denied') setFixState('bad', 'NO PERMISSION');
+  else setFixState('waiting', 'SEARCHING');
+  updateStatusLine();
+}
+
+function updateStatusLine() {
+  if (!state.session) return;
+  const s = state.session;
+  const now = nowForSession();
+  const dur = Math.max(0, now - (s.startedAt || now));
+  $('#live-time').textContent = fmtClock(dur);
+  $('#live-dist').textContent = formatLength(state.distanceM);
+  $('#live-markers').textContent = `${state.markers.length} marker${state.markers.length === 1 ? '' : 's'}`;
+}
+
+function updateMarkerUI() {
+  updateStatusLine();
+  $('#markers-sub').textContent = `${state.markers.length} marker(s) in this session`;
+  renderMarkerList($('#markers-list'), state.markers, { live: true });
+}
+
+/* ------------------------------------------------------------------- maps */
+
+function addTileLayer(map) {
+  if (NO_TILES) return null;
+  const layer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors',
+  }).addTo(map);
+  layer.on('tileerror', () => {
+    if (state.tileErrorShown) return;
+    state.tileErrorShown = true;
+    const note = $('#map-note');
+    if (note) {
+      note.textContent = 'Map tiles unavailable - track still recorded';
+      note.classList.remove('hidden');
+      setTimeout(() => note.classList.add('hidden'), 5000);
+    }
+  });
+  return layer;
+}
+
+function initLiveMap() {
+  if (typeof L === 'undefined') {
+    toast('Map library failed to load - logging still works', 'warn', 5000);
+    return;
+  }
+  if (state.liveMap) {
+    try { state.liveMap.remove(); } catch { /* already gone */ }
+    state.liveMap = null;
+  }
+  state.posMarker = null;
+  state.accCircle = null;
+  state.mapFitted = false;
+  state.markerLayers = new Map();
+
+  const map = L.map('map', { zoomControl: true, attributionControl: true });
+  addTileLayer(map);
+  state.mapSegments = L.layerGroup().addTo(map);
+  state.mapMarkers = L.layerGroup().addTo(map);
+  state.mapTrack = L.polyline([], { color: '#0b6bcb', weight: 5, opacity: 0.9 }).addTo(map);
+  map.on('dragstart', () => setFollow(false));
+  state.liveMap = map;
+  setFollow(state.follow);
+  setTimeout(() => map.invalidateSize(), 40);
+}
+
+function setFollow(on) {
+  state.follow = on;
+  const btn = $('#btn-follow');
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+function updateMapPosition(fix) {
+  const map = state.liveMap;
+  if (!map) return;
+  if (!state.posMarker) {
+    const icon = L.divIcon({
+      className: '',
+      html: '<div class="pos-dot pulse"></div>',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+    });
+    state.posMarker = L.marker([fix.lat, fix.lon], {
+      icon, interactive: false, zIndexOffset: 1000,
+    }).addTo(map);
+    state.accCircle = L.circle([fix.lat, fix.lon], {
+      radius: fix.acc || 0, color: '#0b6bcb', weight: 1,
+      fillColor: '#0b6bcb', fillOpacity: 0.08, interactive: false,
+    }).addTo(map);
+  }
+  const ll = [fix.lat, fix.lon];
+  state.posMarker.setLatLng(ll);
+  state.accCircle.setLatLng(ll);
+  state.accCircle.setRadius(fix.acc || 0);
+  state.accCircle.setStyle({ opacity: fix.acc !== null && fix.acc <= 200 ? 1 : 0 });
+
+  if (state.follow) {
+    if (!state.mapFitted) {
+      map.setView(ll, 16);
+      state.mapFitted = true;
+    } else {
+      map.panTo(ll, { animate: true, duration: 0.4 });
+    }
+  }
+}
+
+function scheduleDerived() {
+  if (state.derivedTimer) return;
+  state.derivedTimer = setTimeout(() => {
+    state.derivedTimer = 0;
+    renderLiveDerived();
+  }, 1200);
+}
+
+function renderLiveDerived() {
+  const map = state.liveMap;
+  if (!map) return;
+  const track = state.track;
+  if (!state.markers.length) {
+    state.mapSegments.clearLayers();
+    state.mapTrack.setLatLngs(track.map(p => [p.lat, p.lon]));
+    return;
+  }
+  const segments = analyzeMismatches(track, state.markers);
+  state.mapSegments.clearLayers();
+  state.mapTrack.setLatLngs([]);
+
+  const addLine = (coords, color, weight) => {
+    if (coords.length < 2) return;
+    L.polyline(coords, { color, weight, opacity: 0.9 }).addTo(state.mapSegments);
+  };
+
+  let cur = 0;
+  for (const s of [...segments].sort((a, b) => a.i0 - b.i0)) {
+    if (s.i0 > cur) addLine(track.slice(cur, s.i0 + 1).map(p => [p.lat, p.lon]), '#0b6bcb', 5);
+    cur = Math.max(cur, s.i1);
+  }
+  if (cur < track.length - 1) {
+    addLine(track.slice(cur).map(p => [p.lat, p.lon]), '#0b6bcb', 5);
+  }
+  for (const s of segments) {
+    const coords = track.slice(s.i0, Math.max(s.i1 + 1, s.i0 + 2)).map(p => [p.lat, p.lon]);
+    if (coords.length < 2) continue;
+    const line = L.polyline(coords, { color: '#d32f2f', weight: 7, opacity: 0.9 });
+    line.bindTooltip(s.closed
+      ? `Mismatch \u2264 ${formatLength(s.length_m)}`
+      : `Miss \u2265 ${formatLength(s.length_m)}`, { sticky: true });
+    line.addTo(state.mapSegments);
+  }
+}
+
+function addMarkerToLiveMap(marker) {
+  if (!state.liveMap) return;
+  const layer = L.circleMarker([marker.lat, marker.lon], {
+    radius: 7, color: '#ffffff', weight: 2,
+    fillColor: markerColor(marker), fillOpacity: 1,
+  });
+  layer.bindPopup(markerPopupEl(marker));
+  layer.addTo(state.mapMarkers);
+  state.markerLayers.set(marker.id, layer);
+}
+
+function markerPopupEl(marker) {
+  const root = div('popup');
+  const title = document.createElement('b');
+  title.textContent = marker.label;
+  root.appendChild(title);
+  const rows = [
+    `${marker.time} local \u00b7 ${marker.time_utc} UTC`,
+    `Sign: ${marker.sign || 'none'}   ADAS: ${adasText(marker.adas)}`,
+  ];
+  if (marker.acc !== null && marker.acc !== undefined) rows.push(`Accuracy: \u00b1${Math.round(marker.acc)} m`);
+  if (marker.speed_kmh !== null && marker.speed_kmh !== undefined) rows.push(`Speed: ${marker.speed_kmh.toFixed(1)} km/h`);
+  if (marker.text) rows.push(`\u201c${marker.text}\u201d`);
+  const verdict = verdictOf(marker);
+  rows.push(verdict === 'match' ? 'Verdict: match'
+    : verdict === 'mismatch' ? 'Verdict: mismatch' : 'Verdict: not scored');
+  for (const line of rows) root.appendChild(div('row', line));
+  if (verdict === 'mismatch') root.lastChild.classList.add('mismatch');
+  return root;
+}
+
+/* -------------------------------------------------------------- live list */
+
+function renderMarkerList(root, markers, { live = false } = {}) {
+  root.replaceChildren();
+  if (!markers.length) {
+    root.appendChild(div('session-empty', 'No markers yet.'));
+    return;
+  }
+  const rows = live ? [...markers].reverse() : markers;
+  for (const m of rows) {
+    const row = div('marker-row');
+    const dot = div('dot');
+    dot.style.background = markerColor(m);
+    const body = div('body');
+    body.appendChild(div('label', m.label));
+    const meta = [m.time.slice(11), m.time_utc.slice(11) + ' UTC', m.sign || 'no sign'];
+    if (m.adas !== null && m.adas !== undefined) meta.push('ADAS ' + adasText(m.adas));
+    if (m.acc !== null && m.acc !== undefined) meta.push(`\u00b1${Math.round(m.acc)} m`);
+    if (m.speed_kmh !== null && m.speed_kmh !== undefined) meta.push(`${Math.round(m.speed_kmh)} km/h`);
+    body.appendChild(div('meta', meta.join('  \u00b7  ')));
+    if (m.text) body.appendChild(div('remark', m.text));
+    const verdict = verdictOf(m);
+    const badge = div('verdict ' + (verdict || 'na'),
+      verdict === 'match' ? 'match' : verdict === 'mismatch' ? 'mismatch' : '\u2014');
+    row.append(dot, body, badge);
+    if (!live) {
+      row.classList.add('clickable');
+      row.addEventListener('click', () => focusReviewMarker(m));
+    }
+    root.appendChild(row);
+  }
+}
+
+/* ------------------------------------------------------------ session lock */
+
+let releaseSessionLock = null;
+
+/**
+ * Hold a Web Lock while a session is recording so a second tab cannot append
+ * to the same session (which would collide fix/event sequence numbers).
+ * Fail-open when the API is unavailable.
+ */
+async function acquireSessionLock() {
+  if (!navigator.locks?.request) return true;
+  if (releaseSessionLock) return true;
+  return new Promise(resolve => {
+    navigator.locks.request('gps-sign-logger-active', { ifAvailable: true }, lock => {
+      if (!lock) {
+        resolve(false);
+        return undefined;
+      }
+      resolve(true);
+      return new Promise(release => {
+        releaseSessionLock = () => {
+          releaseSessionLock = null;
+          release();
+        };
+      });
+    }).catch(() => resolve(true));
+  });
+}
+
+function dropSessionLock() {
+  if (releaseSessionLock) releaseSessionLock();
+}
+
+/* ------------------------------------------------------------ session I/O */
+
+async function appendEvent(ev) {
+  if (!state.session) return null;
+  const rec = {
+    ...ev,
+    sessionId: state.session.id,
+    seq: state.eventSeq++,
+    t: ev.t !== undefined ? ev.t : Date.now(),
+  };
+  state.events.push(rec);
+  try {
+    await store.appendEvent(rec);
+  } catch (err) {
+    storageError(err);
+  }
+  return rec;
+}
+
+function sessionSnapshot() {
+  return {
+    ...state.session,
+    fixCount: state.fixes.length,
+    markerCount: state.markers.length,
+    distanceM: state.distanceM,
+    lastFixAt: state.lastFix?.t ?? null,
+    lastLat: state.lastFix?.lat ?? null,
+    lastLon: state.lastFix?.lon ?? null,
+  };
+}
+
+function persistSessionProgress() {
+  if (!state.session) return;
+  store.putSession(sessionSnapshot()).catch(storageError);
+}
+
+async function startSession({ demo = false } = {}) {
+  if (state.session) return;
+  if (!(await acquireSessionLock())) {
+    toast('Another tab is already logging a session. Close it before starting.', 'warn', 6000);
+    return;
+  }
+  const nameInput = $('#session-name');
+  let name = nameInput.value.trim() || sessionNameFor();
+  if (demo && !/demo/i.test(name)) name += ' (demo)';
+
+  const now = Date.now();
+  const session = {
+    id: uid(), name, createdAt: now, startedAt: now, endedAt: null,
+    status: 'active', demo, source: 'mobile-gnss',
+    fixCount: 0, markerCount: 0, distanceM: 0,
+  };
+
+  state.session = session;
+  state.fixes = [];
+  state.events = [];
+  state.markers = [];
+  state.track = [];
+  state.fixSeq = 1;
+  state.eventSeq = 1;
+  state.distanceM = 0;
+  state.watchId = null;
+  state.geoError = null;
+  state.lastFix = null;
+  state.lastAccepted = null;
+  state.speedKmh = null;
+  state.derivedSpeeds = [];
+  state.captureFix = null;
+  state.pendingSign = null;
+  state.keyBuffer = '';
+  state.demoIndex = 0;
+  state.follow = true;
+  state.mapFitted = false;
+  state.tileErrorShown = false;
+
+  try {
+    await store.putSession(session);
+  } catch (err) {
+    storageError(err);
+  }
+  await appendEvent({ type: 'session_start', t: now });
+
+  showScreen('live');
+  initLiveMap();
+  $('#live-speed').innerHTML = '--<small>km/h</small>';
+  $('#live-acc').textContent = '\u00b1-- m';
+  setFixState('waiting', demo ? 'DEMO' : 'SEARCHING');
+  updateStatusLine();
+  requestWakeLock();
+  addBeforeUnload();
+
+  if (demo) startDemo();
+  else startGeo();
+
+  toast(demo ? 'Demo drive started' : 'Logging started - waiting for GPS fix');
+}
+
+async function resumeSession(session) {
+  if (!(await acquireSessionLock())) {
+    toast('Another tab is already logging a session. Close it before resuming.', 'warn', 6000);
+    return;
+  }
+  closeAllSheets();
+  const [fixes, events] = await Promise.all([
+    store.getFixes(session.id), store.getEvents(session.id),
+  ]);
+  const markers = replayMarkers(events);
+  const track = deriveTrack(fixes);
+
+  state.session = { ...session, status: 'active' };
+  state.fixes = fixes;
+  state.events = events;
+  state.markers = markers;
+  state.track = track;
+  state.fixSeq = (fixes.length ? fixes[fixes.length - 1].seq : 0) + 1;
+  state.eventSeq = (events.length ? events[events.length - 1].seq : 0) + 1;
+  state.distanceM = computeStats(track, markers, fixes.length).distanceM;
+  state.lastFix = fixes.length ? fixes[fixes.length - 1] : null;
+  state.lastAccepted = [...fixes].reverse().find(f => !f.jump && !f.poor) || null;
+  state.speedKmh = state.lastAccepted?.speed != null ? state.lastAccepted.speed * 3.6 : null;
+  state.derivedSpeeds = [];
+  state.captureFix = null;
+  state.pendingSign = null;
+  state.follow = true;
+  state.mapFitted = false;
+  state.tileErrorShown = false;
+  state.markerLayers = new Map();
+  clearTimeout(state.derivedTimer);
+  state.derivedTimer = 0;
+
+  showScreen('live');
+  initLiveMap();
+  state.mapTrack.setLatLngs(track.map(p => [p.lat, p.lon]));
+  for (const m of markers) addMarkerToLiveMap(m);
+  if (state.lastFix) updateMapPosition(state.lastFix);
+  renderLiveDerived();
+  updateLiveUI();
+  updateMarkerUI();
+  requestWakeLock();
+  addBeforeUnload();
+  if (session.demo) {
+    // Continue the simulated drive where the interrupted session left off.
+    state.demoRoute = buildDemoRoute(session.startedAt);
+    state.demoIndex = Math.min(fixes.length, state.demoRoute.length);
+    setFixState('waiting', 'DEMO');
+    state.demoTimer = setInterval(demoTick, 200);
+  } else {
+    startGeo();
+  }
+  toast('Session resumed');
+}
+
+function requestStop() {
+  if (!isLive()) return;
+  const dur = Math.max(0, nowForSession() - state.session.startedAt);
+  showConfirm({
+    title: 'Stop logging?',
+    body: `${fmtClock(dur)}  \u00b7  ${formatLength(state.distanceM)}  \u00b7  `
+      + `${state.markers.length} marker(s)`,
+    yes: 'Stop and review',
+    danger: false,
+    onYes: () => finalizeStop(false),
+  });
+}
+
+async function finalizeStop(auto) {
+  if (!state.session) return;
+  stopGeo();
+  stopDemo();
+  releaseWakeLock();
+  removeBeforeUnload();
+
+  const session = state.session;
+  session.status = 'ended';
+  session.endedAt = session.demo && state.lastFix ? state.lastFix.t : Date.now();
+  session.fixCount = state.fixes.length;
+  session.markerCount = state.markers.length;
+  session.distanceM = state.distanceM;
+
+  await appendEvent({ type: 'session_end', t: session.endedAt });
+  try {
+    await store.putSession({ ...session });
+  } catch (err) {
+    storageError(err);
+  }
+  dropSessionLock();
+
+  const data = {
+    session: { ...session },
+    fixes: [...state.fixes],
+    events: [...state.events],
+    markers: [...state.markers],
+    track: [...state.track],
+  };
+  data.stats = computeStats(data.track, data.markers, data.fixes.length);
+
+  state.session = null;
+  state.fixes = [];
+  state.events = [];
+  state.markers = [];
+  state.track = [];
+  state.lastFix = null;
+  state.lastAccepted = null;
+  state.speedKmh = null;
+  state.captureFix = null;
+  state.pendingSign = null;
+
+  showReviewData(data);
+  renderHomeSessions();
+  if (!auto) toast('Session saved - review and export below');
+}
+
+/* ------------------------------------------------------------------ demo */
+
+function buildDemoRoute(startT) {
+  const center = { lat: 48.7758, lon: 9.1829 };
+  const n = 240;
+  const R = 0.006;
+  const points = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    points.push({
+      t: startT + i * 1000,
+      lat: +(center.lat + Math.sin(a) * R).toFixed(6),
+      lon: +(center.lon + Math.cos(a) * R * 0.62).toFixed(6),
+      acc: 6 + (i % 4),
+      alt: 320,
+      speed: 12.5,
+      heading: (a * 180 / Math.PI + 90) % 360,
+    });
+  }
+  return points;
+}
+
+const DEMO_MARKERS = new Map([
+  [8, { sign: 'Z274-50', adas: 50 }],
+  [16, { sign: 'Z274-30', adas: 50 }],
+  [40, { sign: 'Z278-30', adas: 'none' }],
+  [70, { sign: 'Z274-70', adas: 'none' }],
+  [130, { sign: 'Z278-70', adas: 'none' }],
+  [150, { sign: 'Z274-100', adas: 100 }],
+  [170, { sign: 'Z274-120', adas: 'none' }],
+  [210, { sign: 'Z278-120', adas: 'none' }],
+  [225, { sign: '', adas: 30 }],
+  [232, { sign: '', adas: 'none' }],
+  [236, { sign: 'Z274-80', adas: 'none' }],
+]);
+const DEMO_REMARK_INDEX = 100;
+
+function startDemo() {
+  const startT = Date.now();
+  state.session.startedAt = startT;
+  state.demoRoute = buildDemoRoute(startT);
+  state.demoIndex = 0;
+  setFixState('waiting', 'DEMO');
+  state.demoTimer = setInterval(demoTick, 200);
+  toast('Simulated drive: ~48 s, mismatching markers included', '', 4000);
+}
+
+function demoRuleAt(index) {
+  return DEMO_MARKERS.get(index) || null;
+}
+
+function demoMarkerDef(sign) {
+  if (sign === '') return { sign: '', label: 'No sign', category: 'no_sign' };
+  return SIGN_INDEX.get(sign) || null;
+}
+
+function demoTick() {
+  if (!state.session) { stopDemo(); return; }
+  const route = state.demoRoute;
+  if (!route || state.demoIndex >= route.length) {
+    stopDemo();
+    setTimeout(() => { if (state.session?.demo) finalizeStop(true); }, 1300);
+    return;
+  }
+  const p = route[state.demoIndex];
+  const fix = {
+    sessionId: state.session.id,
+    seq: state.fixSeq++,
+    t: p.t, lat: p.lat, lon: p.lon, acc: p.acc, alt: p.alt,
+    speed: p.speed, heading: p.heading,
+  };
+  acceptFix(fix);
+  const rule = demoRuleAt(state.demoIndex);
+  if (rule) {
+    const def = demoMarkerDef(rule.sign);
+    if (def) {
+      commitMarker(createMarker(fix, def, rule.adas, '')).catch(storageError);
+    }
+  }
+  if (state.demoIndex === DEMO_REMARK_INDEX) {
+    commitMarker(createMarker(fix,
+      { sign: '', label: 'Remark', category: 'remark' }, null,
+      'Demo note: sign gantry, dashboard check')).catch(storageError);
+  }
+  state.demoIndex++;
+}
+
+function stopDemo() {
+  if (state.demoTimer) {
+    clearInterval(state.demoTimer);
+    state.demoTimer = null;
+  }
+}
+
+/* ------------------------------------------------------------- home / list */
+
+async function renderHomeSessions() {
+  const root = $('#session-list');
+  let sessions;
+  try {
+    sessions = await store.listSessions();
+  } catch (err) {
+    root.replaceChildren(div('session-empty', 'Storage unavailable: ' + err.message));
+    return;
+  }
+  root.replaceChildren();
+  if (!sessions.length) {
+    root.appendChild(div('session-empty',
+      'No sessions yet. Start logging, or open a demo drive to see the workflow.'));
+    return;
+  }
+  for (const session of sessions) {
+    const item = div('session-item');
+
+    const grow = div('grow');
+    const name = div('name', session.name);
+    if (session.status === 'active') {
+      const tag = document.createElement('span');
+      tag.className = 'tag active';
+      tag.textContent = 'active';
+      name.appendChild(tag);
+    }
+    if (session.demo) {
+      const tag = document.createElement('span');
+      tag.className = 'tag demo';
+      tag.textContent = 'demo';
+      name.appendChild(tag);
+    }
+    const meta = [
+      fmtDate(session.createdAt || session.startedAt || Date.now()),
+      formatLength(session.distanceM || 0),
+      `${session.markerCount || 0} marker(s)`,
+    ];
+    grow.append(name, div('meta', meta.join('  \u00b7  ')));
+
+    const actions = div('actions');
+    const open = document.createElement('button');
+    open.className = 'btn small';
+    open.textContent = 'Open';
+    open.addEventListener('click', ev => {
+      ev.stopPropagation();
+      openReview(session);
+    });
+    const del = document.createElement('button');
+    del.className = 'btn small ghost';
+    del.textContent = 'Delete';
+    del.addEventListener('click', ev => {
+      ev.stopPropagation();
+      confirmDelete(session);
+    });
+    actions.append(open, del);
+    item.append(grow, actions);
+    item.addEventListener('click', () => openReview(session));
+    root.appendChild(item);
+  }
+}
+
+function confirmDelete(session) {
+  showConfirm({
+    title: 'Delete session?',
+    body: `"${session.name}" and all of its fixes, events and markers will be removed from this browser. Export first if you need it.`,
+    yes: 'Delete session',
+    onYes: async () => {
+      // Deleting the session that is recording right now would otherwise
+      // leave a zombie that resurrects itself on the next progress write.
+      if (state.session?.id === session.id) discardActiveSession();
+      await store.deleteSession(session.id);
+      if (state.review?.session.id === session.id) {
+        state.review = null;
+        showScreen('home');
+      }
+      renderHomeSessions();
+      toast('Session deleted');
+    },
+  });
+}
+
+/** Tear down an in-memory recording without writing an end record. */
+function discardActiveSession() {
+  if (!state.session) return;
+  stopGeo();
+  stopDemo();
+  releaseWakeLock();
+  removeBeforeUnload();
+  dropSessionLock();
+  state.session = null;
+  state.fixes = [];
+  state.events = [];
+  state.markers = [];
+  state.track = [];
+  state.lastFix = null;
+  state.lastAccepted = null;
+  state.speedKmh = null;
+  state.captureFix = null;
+  state.pendingSign = null;
+}
+
+/* ----------------------------------------------------------------- review */
+
+function showReviewData(data) {
+  state.review = data;
+  showScreen('review');
+  renderReview();
+}
+
+async function openReview(session) {
+  if (state.session && state.session.id === session.id) {
+    const data = {
+      session: { ...state.session },
+      fixes: [...state.fixes], events: [...state.events],
+      markers: [...state.markers], track: [...state.track],
+    };
+    data.stats = computeStats(data.track, data.markers, data.fixes.length);
+    showReviewData(data);
+    return;
+  }
+  let fixes, events;
+  try {
+    [fixes, events] = await Promise.all([
+      store.getFixes(session.id), store.getEvents(session.id),
+    ]);
+  } catch (err) {
+    toast('Could not load session: ' + err.message, 'warn', 5000);
+    return;
+  }
+  const markers = replayMarkers(events);
+  const track = deriveTrack(fixes);
+  const data = {
+    session, fixes, events, markers, track,
+    stats: computeStats(track, markers, fixes.length),
+  };
+  showReviewData(data);
+}
+
+function renderReview() {
+  const data = state.review;
+  if (!data) return;
+  const { session, markers, stats, fixes } = data;
+  const startedAt = session.startedAt || fixes[0]?.t || Date.now();
+  const endedAt = session.endedAt || fixes[fixes.length - 1]?.t || Date.now();
+  const dur = Math.max(0, endedAt - startedAt);
+
+  $('#review-title').textContent = session.name;
+  $('#review-sub').textContent =
+    `${fmtLocal(startedAt)} \u2013 ${fmtLocal(endedAt)}  \u00b7  ${fmtClock(dur)}  \u00b7  `
+    + `mobile GNSS${session.demo ? '  \u00b7  demo' : ''}`;
+
+  const statsRoot = $('#review-stats');
+  statsRoot.replaceChildren();
+  const cards = [
+    ['Duration', fmtClock(dur)],
+    ['Distance', formatLength(stats.distanceM)],
+    ['Fixes', String(fixes.length)],
+    ['Accuracy', stats.medianAcc !== null ? `\u00b1${Math.round(stats.medianAcc)} m` : '\u2014'],
+    ['Markers', String(markers.length)],
+    ['Reports scored', String(stats.matched + stats.mismatched)],
+    ['Mismatched', stats.matched + stats.mismatched
+      ? `${stats.mismatched} <small>(${(100 * stats.mismatched / (stats.matched + stats.mismatched)).toFixed(1)}%)</small>`
+      : '0'],
+    ['Mismatch seg.', `${stats.segments.length}<small> / ${formatLength(stats.totalMismatchM)}</small>`],
+  ];
+  for (const [k, v] of cards) {
+    const card = div('stat');
+    card.appendChild(div('k', k));
+    const value = div('v');
+    value.innerHTML = v;
+    card.appendChild(value);
+    statsRoot.appendChild(card);
+  }
+
+  $('#review-marker-count').textContent =
+    `${markers.length} marker(s)  \u00b7  ${stats.mismatched} mismatch(es)`;
+  renderMarkerList($('#review-markers'), markers);
+
+  $('#btn-review-resume').classList.toggle('hidden', session.status !== 'active');
+
+  renderReviewMap();
+  $('#export-hint').textContent =
+    `${filesPreview(session.name).join('  \u00b7  ')} are generated in the browser `
+    + 'from the raw fix/event layer. On phones, Share is used when available.';
+}
+
+function filesPreview(name) {
+  return [`${name}.kml`, `${name}_markers.csv`, `${name}_summary.txt`,
+    `${name}_dashboard.html`, `${name}_raw.jsonl`];
+}
+
+function renderReviewMap() {
+  if (typeof L === 'undefined') return;
+  if (state.reviewMap) {
+    try { state.reviewMap.remove(); } catch { /* ignore */ }
+    state.reviewMap = null;
+  }
+  state.reviewLayers = new Map();
+  const { track, markers, stats } = state.review;
+  const map = L.map('review-map', { zoomControl: true, attributionControl: true });
+  addTileLayer(map);
+
+  if (track.length) {
+    L.polyline(track.map(p => [p.lat, p.lon]),
+      { color: '#0b6bcb', weight: 4, opacity: 0.9 }).addTo(map);
+  }
+  for (const s of stats.segments) {
+    const coords = track.slice(s.i0, Math.max(s.i1 + 1, s.i0 + 2)).map(p => [p.lat, p.lon]);
+    if (coords.length < 2) continue;
+    L.polyline(coords, { color: '#d32f2f', weight: 6, opacity: 0.9 })
+      .bindTooltip(s.closed
+        ? `Mismatch \u2264 ${formatLength(s.length_m)}`
+        : `Miss \u2265 ${formatLength(s.length_m)}`, { sticky: true })
+      .addTo(map);
+  }
+  for (const m of markers) {
+    const layer = L.circleMarker([m.lat, m.lon], {
+      radius: 7, color: '#ffffff', weight: 2,
+      fillColor: markerColor(m), fillOpacity: 1,
+    });
+    layer.bindPopup(markerPopupEl(m));
+    layer.addTo(map);
+    state.reviewLayers.set(m.id, layer);
+  }
+  const all = track.map(p => [p.lat, p.lon]).concat(markers.map(m => [m.lat, m.lon]));
+  if (all.length) map.fitBounds(all, { padding: [26, 26], maxZoom: 17 });
+  state.reviewMap = map;
+  setTimeout(() => map.invalidateSize(), 60);
+}
+
+function focusReviewMarker(marker) {
+  const map = state.reviewMap;
+  const layer = state.reviewLayers.get(marker.id);
+  if (!map || !layer) return;
+  map.setView([marker.lat, marker.lon], Math.max(map.getZoom(), 16));
+  layer.openPopup();
+}
+
+/* ---------------------------------------------------------------- exports */
+
+function exportBaseName() {
+  return (state.review?.session.name || 'gps_session')
+    .replace(/[\\/:*?"<>|]+/g, '_');
+}
+
+function reviewSummaryText() {
+  const { session, fixes, markers, track, stats } = state.review;
+  return buildSummary({
+    sessionName: session.name,
+    connInfo: 'Mobile GNSS (Geolocation API)' + (session.demo ? ' - demo' : ''),
+    startedAt: session.startedAt, endedAt: session.endedAt,
+    rawFixCount: fixes.length, track, markers, stats,
+  });
+}
+
+async function makeExport(kind) {
+  const base = exportBaseName();
+  const { session, fixes, events, markers, track, stats } = state.review;
+  switch (kind) {
+    case 'kml':
+      return [{ name: `${base}.kml`, text: buildKml(track, markers, session.name),
+        mime: 'application/vnd.google-earth.kml+xml' }];
+    case 'csv':
+      return [{ name: `${base}_markers.csv`, text: buildMarkersCsv(markers),
+        mime: 'text/csv;charset=utf-8' }];
+    case 'summary':
+      return [{ name: `${base}_summary.txt`, text: reviewSummaryText(),
+        mime: 'text/plain;charset=utf-8' }];
+    case 'raw':
+      return [{ name: `${base}_raw.jsonl`, text: buildRawJsonl(session, fixes, events),
+        mime: 'application/x-ndjson;charset=utf-8' }];
+    case 'dashboard':
+      return [{
+        name: `${base}_dashboard.html`,
+        text: await buildDashboardHtml({
+          sessionName: session.name, startedAt: session.startedAt,
+          endedAt: session.endedAt, track, markers, stats,
+          connInfo: 'Mobile GNSS (Geolocation API)' + (session.demo ? ' - demo' : ''),
+        }),
+        mime: 'text/html;charset=utf-8',
+      }];
+    case 'all': {
+      const files = [];
+      files.push(...await makeExport('kml'));
+      files.push(...await makeExport('csv'));
+      files.push(...await makeExport('summary'));
+      files.push(...await makeExport('dashboard'));
+      files.push(...await makeExport('raw'));
+      return files;
+    }
+    default:
+      return [];
+  }
+}
+
+async function downloadFile(file) {
+  const blob = new Blob([file.text], { type: file.mime });
+  try {
+    if (navigator.canShare && navigator.canShare({
+      files: [new File([blob], file.name, { type: file.mime })],
+    })) {
+      await navigator.share({
+        files: [new File([blob], file.name, { type: file.mime })],
+        title: file.name,
+      });
+      return 'shared';
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return 'cancelled';
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return 'downloaded';
+}
+
+async function runExport(kind) {
+  if (!state.review) return;
+  let files;
+  try {
+    files = await makeExport(kind);
+  } catch (err) {
+    console.error(err);
+    toast('Export failed: ' + err.message, 'warn', 5000);
+    return;
+  }
+  if (!files.length) return;
+
+  if (kind === 'all') {
+    try {
+      const fileObjs = files.map(f => new File([f.text], f.name, { type: f.mime }));
+      if (navigator.canShare && navigator.canShare({ files: fileObjs })) {
+        await navigator.share({ files: fileObjs, title: exportBaseName() });
+        toast('Shared ' + files.length + ' files');
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  let shared = 0, downloaded = 0;
+  for (const file of files) {
+    const how = await downloadFile(file);
+    if (how === 'shared') shared++;
+    else if (how === 'downloaded') downloaded++;
+    if (files.length > 1) await new Promise(r => setTimeout(r, 350));
+  }
+  if (shared || downloaded) {
+    const parts = [];
+    if (downloaded) parts.push(`${downloaded} download(s)`);
+    if (shared) parts.push(`${shared} shared`);
+    toast(`Exported: ${parts.join(', ')} files`);
+  }
+}
+
+/* ---------------------------------------------------------------- import */
+
+async function importRawFile(file) {
+  let text;
+  try {
+    text = await file.text();
+  } catch (err) {
+    toast('Could not read file: ' + err.message, 'warn');
+    return;
+  }
+  let parsed;
+  try {
+    parsed = parseRawJsonl(text);
+  } catch (err) {
+    toast(err.message, 'warn', 5000);
+    return;
+  }
+  let id = parsed.id || uid();
+  try {
+    if (await store.getSession(id)) id = uid();
+  } catch (err) {
+    storageError(err);
+  }
+  const fixes = parsed.fixes.map((f, i) => ({
+    ...f, sessionId: id, seq: Number.isFinite(f.seq) ? f.seq : i + 1,
+  }));
+  const events = parsed.events.map((e, i) => ({
+    ...e, sessionId: id, seq: Number.isFinite(e.seq) ? e.seq : i + 1,
+  }));
+  const markers = replayMarkers(events);
+  const track = deriveTrack(fixes);
+  const stats = computeStats(track, markers, fixes.length);
+  const session = {
+    id, name: parsed.name,
+    createdAt: parsed.createdAt || fixes[0]?.t || Date.now(),
+    startedAt: parsed.startedAt || fixes[0]?.t || Date.now(),
+    endedAt: parsed.endedAt || fixes[fixes.length - 1]?.t || Date.now(),
+    status: 'ended', demo: !!parsed.demo, source: parsed.source || 'imported',
+    fixCount: fixes.length, markerCount: markers.length, distanceM: stats.distanceM,
+  };
+  try {
+    await store.putSession(session);
+    for (const f of fixes) await store.appendFix(f);
+    for (const e of events) await store.appendEvent(e);
+  } catch (err) {
+    toast('Import failed: ' + err.message, 'warn', 5000);
+    return;
+  }
+  renderHomeSessions();
+  showReviewData({ session, fixes, events, markers, track, stats });
+  toast('Raw log imported: ' + session.name);
+}
+
+/* ------------------------------------------------------------- wake lock */
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || state.wakeLock || !isLive()) return;
+  try {
+    state.wakeLock = await navigator.wakeLock.request('screen');
+    state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+  } catch {
+    state.wakeLock = null;   // battery saver or unsupported
+  }
+}
+
+function releaseWakeLock() {
+  try { state.wakeLock?.release(); } catch { /* ignore */ }
+  state.wakeLock = null;
+}
+
+/* --------------------------------------------------------------- keyboard */
+
+function clearKeyBuffer() {
+  state.keyBuffer = '';
+  if (state.keyTimer) {
+    clearTimeout(state.keyTimer);
+    state.keyTimer = null;
+  }
+  $('#key-buffer').classList.add('hidden');
+}
+
+function showKeyBuffer() {
+  const el = $('#key-buffer');
+  el.textContent = '\u2328 ' + state.keyBuffer.toUpperCase();
+  el.classList.remove('hidden');
+  if (state.keyTimer) clearTimeout(state.keyTimer);
+  state.keyTimer = setTimeout(clearKeyBuffer, 3000);
+}
+
+function resolveKey(buffer, mods) {
+  const key = buffer.toLowerCase();
+  if (key === 'u') return SIGN_INDEX.get('Z282');
+  if (key === 'b') return SIGN_INDEX.get(mods.shift ? 'Z330.2' : 'Z330.1');
+  if (key === 'k') return SIGN_INDEX.get(mods.shift ? 'Z331.2' : 'Z331.1');
+  if (key === 'n') return SIGN_INDEX.get('');
+  const value = parseInt(buffer, 10);
+  if (!SPEED_VALUES.includes(value)) return null;
+  if (mods.ctrl && ![10, 20, 30].includes(value)) return null;
+  const sign = mods.ctrl
+    ? (mods.shift ? `Z274.2-${value}` : `Z274.1-${value}`)
+    : (mods.shift ? `Z278-${value}` : `Z274-${value}`);
+  return SIGN_INDEX.get(sign) || null;
+}
+
+function onKeyDown(event) {
+  const tag = (event.target.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'textarea' || tag === 'select'
+    || event.target.isContentEditable;
+
+  if (event.key === 'Escape') {
+    if (state.openSheet) closeSheet(state.openSheet);
+    clearKeyBuffer();
+    return;
+  }
+  if (event.key === 'F1') {
+    event.preventDefault();
+    showSheet(sheetById('sheet-help'));
+    return;
+  }
+  if (typing) return;
+
+  if (state.openSheet && state.openSheet.id !== 'sheet-sign') return;
+
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.key.toLowerCase() === 'z') {
+    event.preventDefault();
+    undoMarker();
+    return;
+  }
+  if (event.key.toLowerCase() === 'm') {
+    event.preventDefault();
+    if (state.openSheet?.id === 'sheet-sign') {
+      $('#sign-remark').focus();
+    } else {
+      openNote();
+    }
+    return;
+  }
+  if (event.key.toLowerCase() === 'r' && !event.altKey) {
+    event.preventDefault();
+    if (!state.openSheet) openReport();
+    return;
+  }
+  if (!isLive()) return;
+
+  if (/^[0-9]$/.test(event.key)) {
+    state.keyBuffer = (state.keyBuffer + event.key).slice(0, 3);
+    showKeyBuffer();
+    return;
+  }
+  if (/^[ubkn]$/i.test(event.key)) {
+    state.keyBuffer = event.key;
+    showKeyBuffer();
+    return;
+  }
+  if (event.key === 'Backspace') {
+    event.preventDefault();
+    state.keyBuffer = state.keyBuffer.slice(0, -1);
+    if (state.keyBuffer) showKeyBuffer(); else clearKeyBuffer();
+    return;
+  }
+  if (event.key === 'Enter') {
+    const buffer = state.keyBuffer;
+    if (!buffer) return;
+    const mods = { shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey };
+    const def = resolveKey(buffer, mods);
+    clearKeyBuffer();
+    if (!def) {
+      toast('Invalid input: ' + buffer.toUpperCase(), 'warn');
+      return;
+    }
+    event.preventDefault();
+    if (!state.captureFix) {
+      openReport();
+      if (!state.captureFix) return;
+    }
+    chooseSignDef(def);
+  }
+}
+
+/* --------------------------------------------------------------- lifecycle */
+
+let beforeUnloadHandler = null;
+
+function addBeforeUnload() {
+  if (beforeUnloadHandler) return;
+  beforeUnloadHandler = event => {
+    if (!isLive()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  window.addEventListener('beforeunload', beforeUnloadHandler);
+}
+
+function removeBeforeUnload() {
+  if (!beforeUnloadHandler) return;
+  window.removeEventListener('beforeunload', beforeUnloadHandler);
+  beforeUnloadHandler = null;
+}
+
+function updateOnlineBadge() {
+  $('#offline-badge').classList.toggle('hidden', navigator.onLine);
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (location.protocol !== 'https:' && !local) return;
+  navigator.serviceWorker.register('./sw.js').catch(err => {
+    console.warn('Service worker registration failed', err);
+  });
+}
+
+/* ------------------------------------------------------------------- bind */
+
+function bindEvents() {
+  $('#btn-help').addEventListener('click', () => showSheet(sheetById('sheet-help')));
+  $('#btn-start').addEventListener('click', () => startSession());
+  $('#btn-demo').addEventListener('click', () => startSession({ demo: true }));
+
+  $('#btn-import').addEventListener('click', () => $('#import-file').click());
+  $('#import-file').addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) await importRawFile(file);
+  });
+
+  $('#btn-report').addEventListener('click', openReport);
+  $('#btn-note').addEventListener('click', openNote);
+  $('#btn-undo').addEventListener('click', undoMarker);
+  $('#btn-stop').addEventListener('click', requestStop);
+  $('#btn-follow').addEventListener('click', () => setFollow(!state.follow));
+  $('#fix-pill').addEventListener('click', () => {
+    if (!isLive()) return;
+    if (state.geoError === 'denied') {
+      toast('Allow location for this page in the browser settings, then retry', 'warn', 5000);
+    }
+    startGeo();
+  });
+  $('#live-markers').addEventListener('click', () => {
+    renderMarkerList($('#markers-list'), state.markers, { live: true });
+    $('#markers-sub').textContent = `${state.markers.length} marker(s) in this session`;
+    showSheet(sheetById('sheet-markers'));
+  });
+  $('#btn-undo-sheet').addEventListener('click', async () => {
+    await undoMarker();
+    renderMarkerList($('#markers-list'), state.markers, { live: true });
+  });
+  $('#btn-clear-markers').addEventListener('click', clearMarkers);
+
+  // sign sheet
+  $('#sign-groups').addEventListener('click', event => {
+    const btn = event.target.closest('.sign-btn');
+    if (!btn) return;
+    const def = {
+      sign: btn.dataset.sign,
+      label: btn.dataset.label,
+      category: btn.dataset.category,
+    };
+    chooseSignDef(def);
+  });
+
+  // ADAS sheet
+  $$('#sheet-adas [data-adas]').forEach(btn => {
+    btn.addEventListener('click', () => commitAdas(btn.dataset.adas));
+  });
+  $('#btn-adas-skip').addEventListener('click', () => commitAdas(null));
+  $('#btn-adas-ok').addEventListener('click', commitAdasFromInput);
+  $('#adas-presets').addEventListener('click', event => {
+    const btn = event.target.closest('[data-value]');
+    if (!btn) return;
+    commitAdas(parseInt(btn.dataset.value, 10));
+  });
+  $('#adas-value').addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitAdasFromInput();
+    } else if (event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      commitAdas('none');
+    } else if (event.key.toLowerCase() === 'u') {
+      event.preventDefault();
+      commitAdas('unlimited');
+    } else if (!/^[0-9]$/.test(event.key)
+      && !['Backspace', 'Delete', 'Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+    }
+  });
+
+  // note sheet
+  $('#btn-note-save').addEventListener('click', saveNote);
+
+  // confirm sheet
+  $('#confirm-yes').addEventListener('click', async () => {
+    const cb = state.confirmCb;
+    state.confirmCb = null;
+    closeSheet(sheetById('sheet-confirm'));
+    if (cb) await cb();
+  });
+
+  // review
+  $('#btn-review-close').addEventListener('click', () => {
+    state.review = null;
+    showScreen('home');
+    $('#session-name').value = sessionNameFor();
+    renderHomeSessions();
+  });
+  $('.export-grid').addEventListener('click', event => {
+    const btn = event.target.closest('[data-export]');
+    if (btn) runExport(btn.dataset.export);
+  });
+  $('#btn-review-resume').addEventListener('click', async () => {
+    const session = state.review?.session;
+    if (!session) return;
+    await resumeSession(session);
+  });
+  $('#btn-review-delete').addEventListener('click', () => {
+    if (state.review) confirmDelete(state.review.session);
+  });
+
+  // sheets / backdrop
+  $('#backdrop').addEventListener('click', () => {
+    if (state.openSheet) closeSheet(state.openSheet);
+  });
+  for (const btn of $$('.sheet-close')) {
+    btn.addEventListener('click', () => closeSheet(btn.closest('.sheet')));
+  }
+  for (const sheet of $$('.sheet')) {
+    sheet.addEventListener('click', event => event.stopPropagation());
+  }
+
+  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('online', updateOnlineBadge);
+  window.addEventListener('offline', updateOnlineBadge);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isLive()) requestWakeLock();
+  });
+  setInterval(() => {
+    if (isLive()) updateLiveUI();
+  }, 1000);
+}
+
+/* ------------------------------------------------------------------- boot */
+
+async function init() {
+  $('#session-name').value = sessionNameFor();
+  for (const sheet of $$('.sheet')) {
+    sheet.setAttribute('inert', '');
+    sheet.setAttribute('aria-hidden', 'true');
+  }
+  renderSignGroups();
+  renderAdasPresets();
+  bindEvents();
+  registerServiceWorker();
+  updateOnlineBadge();
+  await renderHomeSessions();
+  if (params.get('demo') === '1') startSession({ demo: true });
+  else {
+    try {
+      const sessions = await store.listSessions();
+      if (sessions.some(s => s.status === 'active')) {
+        toast('An unfinished session is available under Recent sessions', '', 4200);
+      }
+    } catch { /* home already reports storage errors */ }
+  }
+  window.__gpsLogger = {
+    state,
+    startSession,
+    openReview,
+    runExport,
+    makeExport,
+    resumeSession,
+    demoTick,
+    finalizeStop,
+    importRawFile,
+  };
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}

@@ -1646,7 +1646,11 @@ function onKeyDown(event) {
     || event.target.isContentEditable;
 
   if (event.key === 'Escape') {
-    if (state.openSheet) closeSheet(state.openSheet);
+    if (state.openSheet?.id === 'sheet-adas') {
+      commitAdas(null);   // desktop parity: Esc = Skip (marker without ADAS value)
+    } else if (state.openSheet) {
+      closeSheet(state.openSheet);
+    }
     clearKeyBuffer();
     return;
   }

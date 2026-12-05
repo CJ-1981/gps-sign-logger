@@ -1,5 +1,9 @@
 # GPS Sign Logger (web)
 
+**Live site: <https://cj-1981.github.io/gps-sign-logger/>** — every push to
+`main` is deployed automatically by the `Deploy to GitHub Pages` workflow
+(`.github/workflows/deploy-pages.yml`).
+
 A phone-based web version of the desktop **GPS Logger GUI** for recording
 speed-sign ground truth during ADAS test drives.
 
@@ -17,14 +21,16 @@ kept in IndexedDB and survive a reload, a crash or a closed tab.
 
 ## Deploy to GitHub Pages
 
-The folder is a plain static site - no build step.
+In this repository deployment is automatic: pushing to `main` runs
+`.github/workflows/deploy-pages.yml` (syntax check → stage `_site/` →
+upload + deploy Pages artifact). To publish your own copy instead:
 
 1. Create a repository (e.g. `gps-sign-logger`).
-2. Copy the **contents of this folder** to the repository root (or to `docs/`).
+2. Copy the **contents of this folder** (including `.github/`) to the repository root.
 3. Commit and push.
-4. GitHub → **Settings → Pages**:
-   - *Deploy from a branch*
-   - Branch `main`, folder `/ (root)` — or `/docs` if you used that layout.
+4. GitHub → **Settings → Pages** → *Source*: **GitHub Actions** — the bundled
+   workflow deploys on every push. (Only if you deleted `.github/`, use
+   *Deploy from a branch* with `main` / `/ (root)` instead.)
 5. Open the published HTTPS URL on the phone. On iOS/Android use
    **Share → Add to Home Screen** to install it as a PWA.
 

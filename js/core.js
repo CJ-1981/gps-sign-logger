@@ -7,7 +7,7 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.0.12-web';
+export const APP_VERSION = '1.0.13-web';
 export const APP_VERSION_BASE = '1.11.2';
 
 export const SPEED_VALUES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];

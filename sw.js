@@ -1,6 +1,12 @@
-/* GPS Sign Logger service worker: offline app shell + opportunistic tiles. */
+/* GPS Sign Logger service worker: offline app shell + local tile cache.
+ *
+ * Tiles are cache-FIRST: a tile that was seen once is served from Cache
+ * Storage with zero network transfer (OSM raster for a given z/x/y is
+ * effectively immutable for field use). Only tiles never seen before cost
+ * mobile data. The cache is capped at TILE_LIMIT entries, oldest first out.
+ */
 
-const VERSION = '1.0.12';
+const VERSION = '1.0.13';
 const APP_CACHE = `gps-sign-logger-${VERSION}`;
 const TILE_CACHE = 'osm-tiles-v1';
 const TILE_LIMIT = 500;
@@ -8,13 +14,13 @@ const TILE_LIMIT = 500;
 const PRECACHE = [
   './',
   './index.html',
-  './styles.css?v=1.0.12',
+  './styles.css?v=1.0.13',
   './manifest.webmanifest',
-  './js/app.js?v=1.0.12',
-  './js/core.js',
-  './js/storage.js',
-  './js/dashboard.js',
-  './vendor/leaflet.js?v=1.0.12',
+  './js/app.js?v=1.0.13',
+  './js/core.js?v=1.0.13',
+  './js/storage.js?v=1.0.13',
+  './js/dashboard.js?v=1.0.13',
+  './vendor/leaflet.js?v=1.0.13',
   './vendor/leaflet.css',
   './icons/favicon-32.png',
   './icons/apple-touch-icon-180.png',
@@ -49,18 +55,26 @@ async function trimCache(cacheName, maxEntries) {
   }
 }
 
-async function staleWhileRevalidate(request, cacheName) {
+/** Tiles: serve from cache when present; download (and store) only unseen ones. */
+async function cacheFirst(request, cacheName, limit) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
-  const network = fetch(request).then(response => {
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
     if (response && (response.ok || response.type === 'opaque')) {
       cache.put(request, response.clone()).catch(() => {});
+      trimCache(cacheName, limit).catch(() => {});
     }
     return response;
-  }).catch(() => null);
-  return cached || network || Response.error();
+  } catch {
+    return Response.error();
+  }
 }
 
+/** App shell: network-first so a deploy is picked up on the next load
+ *  (conditional requests keep the transfer tiny when nothing changed),
+ *  cache as the offline fallback. */
 async function networkFirst(request) {
   try {
     const response = await fetch(request);
@@ -84,24 +98,11 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
 
   if (url.hostname.endsWith('tile.openstreetmap.org')) {
-    event.respondWith(
-      staleWhileRevalidate(request, TILE_CACHE)
-        .then(response => {
-          trimCache(TILE_CACHE, TILE_LIMIT).catch(() => {});
-          return response;
-        }),
-    );
+    event.respondWith(cacheFirst(request, TILE_CACHE, TILE_LIMIT));
     return;
   }
 
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request));
-    return;
-  }
-
-  // App shell: network-first so a deploy is picked up on the next load,
-  // cache as the offline fallback. Tiles stay stale-while-revalidate.
   event.respondWith(networkFirst(request));
 });

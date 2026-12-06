@@ -17,7 +17,9 @@ folder structure and summary statistics are ported 1:1 from `gps_core.py`
 (desktop v1.11.2), so outputs stay comparable with the Tkinter tool.
 
 Everything runs in the browser: no backend, no account, no upload. Sessions are
-kept in IndexedDB and survive a reload, a crash or a closed tab.
+kept in IndexedDB and survive a reload, a crash or a closed tab. Light and dark
+themes follow the system preference and can be switched from the top bar; the
+choice is persisted on the device.
 
 ---
 
@@ -45,6 +47,12 @@ All phone views are 390×844; the session shown is the built-in demo drive
 |:---:|:---:|
 | ![Review export buttons](screenshots/07-review-export-mobile.png) | ![Standalone dashboard export](screenshots/08-dashboard-desktop.png) |
 | KML, markers CSV, summary, dashboard HTML, raw JSONL, share-all | Self-contained offline report: map, stats, bucket table, filterable markers |
+
+Dark theme (follows the system preference; toggle in the top bar, choice persisted):
+
+| Home (dark) | Live (dark) | Sign sheet (dark) |
+|:---:|:---:|:---:|
+| ![Home in dark theme](screenshots/09-home-dark.png) | ![Live logging in dark theme](screenshots/10-live-dark.png) | ![Sign sheet in dark theme](screenshots/11-sign-sheet-dark.png) |
 
 ---
 

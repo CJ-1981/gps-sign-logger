@@ -1,6 +1,6 @@
 /* GPS Sign Logger service worker: offline app shell + opportunistic tiles. */
 
-const VERSION = '1.0.10';
+const VERSION = '1.0.11';
 const APP_CACHE = `gps-sign-logger-${VERSION}`;
 const TILE_CACHE = 'osm-tiles-v1';
 const TILE_LIMIT = 500;
@@ -8,13 +8,13 @@ const TILE_LIMIT = 500;
 const PRECACHE = [
   './',
   './index.html',
-  './styles.css?v=1.0.10',
+  './styles.css?v=1.0.11',
   './manifest.webmanifest',
-  './js/app.js?v=1.0.10',
+  './js/app.js?v=1.0.11',
   './js/core.js',
   './js/storage.js',
   './js/dashboard.js',
-  './vendor/leaflet.js?v=1.0.10',
+  './vendor/leaflet.js?v=1.0.11',
   './vendor/leaflet.css',
   './icons/favicon-32.png',
   './icons/apple-touch-icon-180.png',

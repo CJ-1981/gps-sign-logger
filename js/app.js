@@ -13,9 +13,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.10';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.10';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.10';
+} from './core.js?v=1.0.11';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.11';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.11';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -1965,6 +1965,35 @@ function updateOnlineBadge() {
   $('#offline-badge').classList.toggle('hidden', navigator.onLine);
 }
 
+/* ------------------------------------------------------------------ theme */
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  const btn = $('#btn-theme');
+  if (!btn) return;
+  // show the mode the button switches TO
+  btn.textContent = mode === 'dark' ? '\u2600' : '\u263e';
+  btn.title = mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+function initTheme() {
+  applyTheme(currentTheme());
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSystemChange = () => {
+    let saved = null;
+    try { saved = localStorage.getItem('gps-theme'); } catch { /* ignore */ }
+    if (saved !== 'dark' && saved !== 'light') {
+      applyTheme(mq.matches ? 'dark' : 'light');   // still on auto
+    }
+  };
+  if (mq.addEventListener) mq.addEventListener('change', onSystemChange);
+}
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
@@ -1978,6 +2007,11 @@ function registerServiceWorker() {
 
 function bindEvents() {
   $('#btn-help').addEventListener('click', () => showSheet(sheetById('sheet-help')));
+  $('#btn-theme').addEventListener('click', () => {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('gps-theme', next); } catch { /* private mode */ }
+    applyTheme(next);
+  });
   $('#btn-start').addEventListener('click', () => startSession());
   $('#btn-demo').addEventListener('click', () => startSession({ demo: true }));
 
@@ -2124,6 +2158,7 @@ function bindEvents() {
 async function init() {
   $('#session-name').value = sessionNameFor();
   $('#app-version').textContent = 'v' + APP_VERSION;   // single source: core.js
+  initTheme();
   try {
     state.mediaKeepAlive = (await store.getMeta('mediaKeepAlive', true)) !== false;
   } catch { /* storage down: default on */ }
@@ -2159,6 +2194,8 @@ async function init() {
     importRawFile,
     keepAlive,
     acceptFix,
+    applyTheme,
+    currentTheme,
   };
 }
 

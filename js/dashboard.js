@@ -8,7 +8,7 @@
 import {
   fmtClock, fmtLocal, formatLength,
   signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS, POSITION_LABELS,
-} from './core.js?v=1.0.10';
+} from './core.js?v=1.0.11';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -71,6 +71,39 @@ td .small{color:var(--muted);font-size:11px}
   aside{border-left:none;border-top:1px solid var(--line)}
   header{padding:10px 12px}
   .chips{margin-left:0}
+}
+`;
+
+/* Standalone reports follow the system theme (no toggle, no storage). */
+const DARK_CSS = `
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink:#e8eef4; --muted:#93a4b3; --line:#2b3a47; --blue:#4da3ff;
+    --red:#ef6b6b; --bg:#0d141a; --card:#16202a;
+  }
+  header { background:#0a1016; }
+  .chip { background:#1d2935; border-color:#2b3a47; color:#c6d4e0; }
+  .stat { background:#16202a; }
+  .mismatch-card { background:#2a1a1a; border-color:#5a2c2c; }
+  .mismatch-card b { color:#ff9d9d; }
+  .bars li { border-color:#22303c; }
+  .controls select { background:#16202a; color:#e8eef4; border-color:#2b3a47; }
+  th { background:#16202a; }
+  th, td { border-color:#22303c; }
+  tbody tr:hover { background:#1d2935; }
+  .badge.na { background:#22303c; color:#93a4b3; }
+  .badge.match { background:#173225; color:#7fd79a; }
+  .badge.mismatch { background:#3a1d1d; color:#ff9d9d; }
+  .dot { border-color:#e8eef4; }
+  .leaflet-container { background:#0d1418; }
+  .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.65); }
+  .leaflet-bar a { background:#16202a; color:#e8eef4; border-bottom-color:#2b3a47; }
+  .leaflet-control-attribution { background:rgba(13,20,24,.8); color:#93a4b3; }
+  .leaflet-control-attribution a { color:#93a4b3; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#16202a; color:#e8eef4; }
+  .popup .row { color:#93a4b3; }
+  .leaflet-tooltip { background:#16202a; color:#e8eef4; border-color:#2b3a47; }
 }
 `;
 
@@ -223,7 +256,7 @@ export async function buildDashboardHtml({ sessionName, startedAt, endedAt, trac
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(sessionName)} - GPS Logger dashboard</title>
 ${inlineHead}
-<style>${CSS}</style>
+<style>${CSS}${DARK_CSS}</style>
 </head>
 <body>
 <header>

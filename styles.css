@@ -406,13 +406,15 @@ textarea:focus, .adas-input-row input:focus { outline: 2px solid rgba(11, 107, 2
 .sign-btn.other { font-size: 13.5px; }
 
 .adas-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-.adas-quick .btn { min-height: 50px; font-size: 15px; }
+.adas-quick .btn { min-height: 50px; font-size: 14px; gap: 7px; }
+.adas-quick .btn svg { width: 26px; height: 26px; flex: 0 0 auto; }
 .adas-input-row { display: flex; gap: 8px; align-items: stretch; }
 .adas-input-row input { flex: 1; min-height: 54px; font-size: 24px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 .adas-input-row .unit { display: flex; align-items: center; color: var(--muted); font-size: 13px; }
 .adas-input-row .btn { min-width: 88px; }
 .adas-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 7px; margin-top: 10px; }
-.adas-presets .btn { min-height: 42px; font-variant-numeric: tabular-nums; }
+.adas-presets .btn { min-height: 48px; padding: 5px 2px; font-variant-numeric: tabular-nums; }
+.adas-presets .btn svg { width: 32px; height: 32px; display: block; }
 .sheet-actions { display: flex; gap: 8px; margin-top: 14px; }
 .sheet-actions .btn { flex: 1; }
 

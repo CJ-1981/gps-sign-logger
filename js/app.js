@@ -13,9 +13,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.15';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.15';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.15';
+} from './core.js?v=1.0.16';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.16';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.16';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -232,10 +232,13 @@ function renderSignGroups() {
         + (group.category === 'autobahn' ? ' other' : '')
         + (group.category === 'no_sign' ? ' wide-btn' : '');
       const useFace = ['limit', 'end_limit', 'zone'].includes(group.category)
-        || button.sign === 'Z282';
+        || button.sign === 'Z282' || button.sign.startsWith('Z33');
       if (useFace) {
         const arrow = (button.text.match(/[▸◂]/) || [null])[0];
-        b.innerHTML = signFaceSvg(button.sign, group.category)
+        const face = button.sign.startsWith('Z33')
+          ? roadFaceSvg(button.sign)
+          : signFaceSvg(button.sign, group.category);
+        b.innerHTML = face
           + (arrow ? `<span class="arrow">${arrow}</span>` : '');
         b.setAttribute('aria-label', button.label);
       } else {
@@ -259,9 +262,23 @@ function renderAdasPresets() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'btn';
-    b.textContent = String(v);
+    // the face a cluster would show for that displayed limit
+    b.innerHTML = signFaceSvg(`Z274-${v}`, 'limit');
+    b.title = `${v} km/h shown on the display`;
+    b.setAttribute('aria-label', `${v} km/h`);
     b.dataset.value = String(v);
     root.appendChild(b);
+  }
+  // quick answers get faces too: struck empty disc = none, Z282 = unlimited
+  const noneBtn = $('#sheet-adas [data-adas="none"]');
+  if (noneBtn && !noneBtn.dataset.faceReady) {
+    noneBtn.innerHTML = adasNoneSvg() + '<span>none</span>';
+    noneBtn.dataset.faceReady = '1';
+  }
+  const unBtn = $('#sheet-adas [data-adas="unlimited"]');
+  if (unBtn && !unBtn.dataset.faceReady) {
+    unBtn.innerHTML = signFaceSvg('Z282', 'autobahn') + '<span>unlimited</span>';
+    unBtn.dataset.faceReady = '1';
   }
 }
 
@@ -295,6 +312,46 @@ function signFaceSvg(sign, category) {
       + 'font-size="6.2" font-weight="700" fill="#111111" letter-spacing=".4">ZONE</text>'
     : '';
   return `<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">${ring}${stripes}${num}${zoneWord}</svg>`;
+}
+
+/* Blue-square pictograms: bridge-over-road = Autobahn (Z330), car =
+ * motor road (Z331). Begin = white pictogram on blue; end = black
+ * pictogram on white behind red diagonal stripes. */
+function motorwayPict(fg) {
+  return `<g fill="${fg}"><path d="M16.4 32 L18.6 12 h2.8 L23.6 32 Z"/>`
+    + '<rect x="7" y="8.6" width="26" height="4.6" rx="1.2"/></g>';
+}
+
+function carPict(fg) {
+  return `<g fill="${fg}"><rect x="13" y="10.5" width="14" height="7" rx="2.5"/>`
+    + '<rect x="10" y="16.5" width="20" height="8" rx="2.5"/>'
+    + '<rect x="11.5" y="24.5" width="5" height="4.2" rx="1.2"/>'
+    + '<rect x="23.5" y="24.5" width="5" height="4.2" rx="1.2"/></g>';
+}
+
+function roadFaceSvg(sign) {
+  const begin = sign === 'Z330.1' || sign === 'Z331.1';
+  const motor = sign === 'Z331.1' || sign === 'Z331.2';
+  const bg = begin ? '#0058a8' : '#ffffff';
+  const fg = begin ? '#ffffff' : '#111111';
+  const stripes = begin ? ''
+    : '<g style="clip-path:inset(7% round 14%)" fill="#d40000">'
+      + '<rect x="-8" y="8" width="56" height="4.6" transform="rotate(-45 20 20)"/>'
+      + '<rect x="-8" y="17.7" width="56" height="4.6" transform="rotate(-45 20 20)"/>'
+      + '<rect x="-8" y="27.4" width="56" height="4.6" transform="rotate(-45 20 20)"/>'
+      + '</g>';
+  const pict = motor ? carPict(fg) : motorwayPict(fg);
+  return '<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">'
+    + `<rect x="1.4" y="1.4" width="37.2" height="37.2" rx="6" fill="${bg}" `
+    + `stroke="${begin ? '#003f7a' : '#8d979e'}" stroke-width="1.6"/>${stripes}${pict}</svg>`;
+}
+
+/** 'none' glyph for the ADAS sheet: an empty display - plain disc, struck. */
+function adasNoneSvg() {
+  return '<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">'
+    + '<circle cx="20" cy="20" r="18.4" fill="#ffffff" stroke="#8d979e" stroke-width="2.4"/>'
+    + '<rect x="8" y="17.6" width="24" height="4.8" rx="2.4" fill="#8d979e" '
+    + 'transform="rotate(-45 20 20)"/></svg>';
 }
 
 function openReport() {

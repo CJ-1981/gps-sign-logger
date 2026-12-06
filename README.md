@@ -36,7 +36,7 @@ All phone views are 390×844; the session shown is the built-in demo drive
 | Sign sheet | ADAS sheet |
 |:---:|:---:|
 | ![Sign selection sheet](screenshots/03-sign-sheet-mobile.png) | ![ADAS display sheet](screenshots/04-adas-sheet-mobile.png) |
-| Sign faces as icons: red ring = limit, grey stripes = end, ZONE wordmark for zones; plus Autobahn/other and no sign | What the display showed: any limit value, none, unlimited or Skip, plus notes |
+| Sign faces as icons: red ring = limit, grey stripes = end, ZONE wordmark for zones, blue squares for Autobahn/motor road; plus no sign | What the display showed, as the cluster would show it: limit faces 5-130, struck disc = none, Z282 face = unlimited, or Skip |
 
 | Live, landscape phone | Review |
 |:---:|:---:|

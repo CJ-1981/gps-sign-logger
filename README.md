@@ -165,7 +165,9 @@ lengths are upper bounds on the ADAS display latency.
 
 Every marker row in the session viewer has a pencil button opening an edit
 sheet: sign, ADAS display value, remark and an optional **verdict override**
-(Auto / Match / Mismatch). The override forces the verdict regardless of the
+(Auto / Match / Mismatch). Below *Save changes* a **Delete marker** button
+removes the marker permanently after a confirmation that warns it is
+irreversible (recorded in the raw log as a targeted undo). The override forces the verdict regardless of the
 ISA model - overrides are shown with a `*` on the badge and "manual" in the
 dashboard, and they feed into segments, stats and mismatch filters exactly
 like model verdicts.

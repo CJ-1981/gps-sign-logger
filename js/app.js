@@ -14,9 +14,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.1.0';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.1.0';
-import { buildDashboardHtml } from './dashboard.js?v=1.1.0';
+} from './core.js?v=1.1.1';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.1.1';
+import { buildDashboardHtml } from './dashboard.js?v=1.1.1';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -1063,21 +1063,53 @@ function renderMarkerList(root, markers,
  * capture is never rewritten - so they survive reload/crash and flow into
  * every export through the standard replay.
  */
-async function appendEditEvent(sessionId, markerId, patch) {
+async function appendSessionEvent(sessionId, ev) {
   if (state.session && state.session.id === sessionId) {
-    await appendEvent({ type: 'edit', markerId, patch });
-    return true;
+    return appendEvent(ev);
   }
   const events = await store.getEvents(sessionId);
   const seq = (events.length ? events[events.length - 1].seq : 0) + 1;
-  const rec = { type: 'edit', markerId, patch, t: Date.now(), sessionId, seq };
+  const rec = { ...ev, t: ev.t !== undefined ? ev.t : Date.now(), sessionId, seq };
   try {
     await store.appendEvent(rec);
   } catch (err) {
     storageError(err);
-    return false;
+    return null;
   }
-  return true;
+  return rec;
+}
+
+async function appendEditEvent(sessionId, markerId, patch) {
+  const rec = await appendSessionEvent(sessionId, { type: 'edit', markerId, patch });
+  return !!rec;
+}
+
+/** Targeted, irreversible delete: recorded as an undo event with the
+ *  marker id (replay removes exactly this marker everywhere). */
+async function deleteMarker(m) {
+  if (!m) return;
+  const sessionId = state.review ? state.review.session.id
+    : (state.session ? state.session.id : null);
+  if (!sessionId) return;
+  const rec = await appendSessionEvent(sessionId, { type: 'undo', markerId: m.id });
+  if (!rec) return;
+  if (state.session && state.session.id === sessionId) {
+    const i = state.markers.findIndex(x => x.id === m.id);
+    if (i >= 0) state.markers.splice(i, 1);
+    const layer = state.markerLayers.get(m.id);
+    if (layer) {
+      state.mapMarkers.removeLayer(layer);
+      state.markerLayers.delete(m.id);
+    }
+    updateMarkerUI();
+    scheduleDerived();
+    persistSessionProgress();
+  }
+  closeAllSheets();
+  state.editTarget = null;
+  toast('Marker deleted - the raw event log keeps the deletion');
+  const reviewSession = state.review ? state.review.session : null;
+  if (reviewSession) await openReview(reviewSession);
 }
 
 function syncEditSignSel() {
@@ -2435,6 +2467,19 @@ function bindEvents() {
 
   // edit sheet
   $('#btn-edit-save').addEventListener('click', saveMarkerEdit);
+  $('#btn-edit-delete').addEventListener('click', () => {
+    const m = state.editTarget;
+    if (!m) return;
+    showConfirm({
+      title: 'Delete marker?',
+      body: `"${m.label}" (${m.time} local) will be removed from the session
+permanently - this cannot be undone in the app. The deletion is recorded in
+the raw event log, but the marker and all its exports (KML, CSV, summary,
+dashboard) lose this entry for good.`,
+      yes: 'Delete marker',
+      onYes: () => deleteMarker(m),
+    });
+  });
   $('#edit-sign-groups').addEventListener('click', event => {
     const btn = event.target.closest('.sign-btn');
     if (!btn) return;

@@ -448,6 +448,8 @@ textarea:focus, .adas-input-row input:focus { outline: 2px solid rgba(11, 107, 2
 #edit-verdict-mismatch.on { background: var(--red); border-color: var(--red-dark); color: #fff; }
 :root[data-theme='dark'] #edit-verdict-mismatch.on { color: #3a0d0d; }
 
+#btn-edit-delete { margin-top: 9px; }
+
 /* toasts */
 .toasts {
   position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--safe-b));

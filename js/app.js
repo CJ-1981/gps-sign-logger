@@ -7,15 +7,15 @@
  */
 
 import {
-  SIGN_GROUPS, SPEED_VALUES,
+  SIGN_GROUPS, SPEED_VALUES, APP_VERSION,
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
   formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.9';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.9';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.9';
+} from './core.js?v=1.0.10';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.10';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.10';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -2123,6 +2123,7 @@ function bindEvents() {
 
 async function init() {
   $('#session-name').value = sessionNameFor();
+  $('#app-version').textContent = 'v' + APP_VERSION;   // single source: core.js
   try {
     state.mediaKeepAlive = (await store.getMeta('mediaKeepAlive', true)) !== false;
   } catch { /* storage down: default on */ }

@@ -330,4 +330,9 @@ buckets). The CI workflow runs `node --check` on every module on each push.
 
 ## Version
 
-Web app `1.0.0-web`; sign/mismatch model ported from desktop `1.11.2`.
+One release number is repeated in four places and must be bumped together:
+`APP_VERSION` in `js/core.js` (rendered into the home footer at boot), the
+`?v=` asset version in `index.html`, the `?v=` module-import specifiers in
+`js/app.js` / `js/dashboard.js` plus the `sw.js` precache list, and `VERSION`
+in `sw.js` (cache name). Current: **1.0.10-web**; sign/mismatch model ported
+from desktop `1.11.2`.

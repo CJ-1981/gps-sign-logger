@@ -178,6 +178,8 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 }
 .hint { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
 .footnote { text-align: center; color: #8494a0; font-size: 11.5px; margin: 8px 0 0; }
+.footnote a { color: var(--blue); text-decoration: none; }
+.footnote a:hover, .footnote a:focus-visible { text-decoration: underline; }
 
 .session-list { display: flex; flex-direction: column; gap: 8px; }
 .session-empty { color: var(--muted); font-size: 13px; padding: 10px 2px; }

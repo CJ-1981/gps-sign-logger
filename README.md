@@ -69,10 +69,12 @@ used throughout, so a project subpath (`https://user.github.io/repo/`) works
 without configuration.
 
 Asset URLs carry a `?v=` cache-busting version and the service worker a
-`VERSION` string. **Bump both together on every deploy** (`index.html` +
-`sw.js`) so returning clients pick up new code on the next load; without the
-bump, a previously installed service worker may serve stale assets for one
-extra navigation.
+`VERSION` string. **Bump both together on every deploy** — the `?v=` appears in
+`index.html`, in the `sw.js` precache list **and in the ES-module import
+specifiers inside `js/app.js` / `js/dashboard.js`** (a fresh `app.js` must
+never link a stale `core.js` from the HTTP cache). Without the bump, a
+previously installed service worker may serve stale assets for one extra
+navigation.
 
 > If the repository is private, Pages availability depends on your GitHub plan.
 > The published site itself may still be public; the code contains no data.
@@ -150,6 +152,22 @@ All derived files are generated on export from the raw layer:
 Mismatch semantics are unchanged: a `mismatch` report opens a red segment; the
 next `match` closes it; an open segment at the end is a **miss**. Segment
 lengths are upper bounds on the ADAS display latency.
+
+### Position source classification
+
+The live status chip (and the review/dashboard/summary) classify the position
+source from the recorded accuracies:
+
+| Chip | Meaning |
+|---|---|
+| `phone GNSS` | normal phone fix, typically ±5–15 m |
+| `ext GNSS?` | sustained sub-meter accuracy (< 1 m over ≥ 5 fixes) — an external receiver or an Android mock-location provider, e.g. a Bluetooth RTK unit |
+| `coarse fix` | median accuracy ≥ 50 m — network-level position, no GNSS-quality fix |
+
+The detected source is stored per session (`positionSource` in the raw session
+record and in IndexedDB) and printed as a `Position:` line in
+`<name>_summary.txt`. It is a heuristic on accuracy, not a provenance proof —
+document externally sourced sessions in the session name or a remark.
 
 ## Data, persistence and recovery
 

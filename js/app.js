@@ -9,12 +9,13 @@
 import {
   SIGN_GROUPS, SPEED_VALUES,
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
-  formatLength, computeStats, buildKml, buildMarkersCsv, buildSummary,
+  formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
+  buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js';
-import { store, replayMarkers, deriveTrack } from './storage.js';
-import { buildDashboardHtml } from './dashboard.js';
+} from './core.js?v=1.0.8';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.8';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.8';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -79,6 +80,8 @@ const state = {
   tileErrorShown: false,
   geoWatchdog: null,
   mediaKeepAlive: true,
+  accWindow: [],
+  positionSource: null,
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -584,6 +587,21 @@ function acceptFix(fix) {
     }
     state.track.push({ lat: fix.lat, lon: fix.lon, alt: fix.alt, t: fix.t, acc: fix.acc });
     state.lastAccepted = fix;
+    if (Number.isFinite(fix.acc)) {
+      state.accWindow.push(fix.acc);
+      if (state.accWindow.length > 10) state.accWindow.shift();
+      const cls = classifyAccuracy(state.accWindow);
+      const src = cls ? cls.source : null;
+      if (src && src !== state.positionSource) {
+        state.positionSource = src;
+        if (src === 'external-gnss') {
+          toast('Sub-meter accuracy detected - external GNSS or mock location?', '', 5000);
+        } else if (src === 'coarse') {
+          toast(`Coarse (network-level) position \u00b1${Math.round(cls.median)} m`, 'warn', 5000);
+        }
+      }
+      updatePositionChip();
+    }
   }
 
   if (speedKmh !== null) state.speedKmh = speedKmh;
@@ -636,6 +654,19 @@ function updateMarkerUI() {
   updateStatusLine();
   $('#markers-sub').textContent = `${state.markers.length} marker(s) in this session`;
   renderMarkerList($('#markers-list'), state.markers, { live: true });
+}
+
+function updatePositionChip() {
+  const el = $('#live-src');
+  if (!el) return;
+  const cls = classifyAccuracy(state.accWindow);
+  const src = cls ? cls.source : 'phone-gnss';
+  el.textContent = POSITION_LABELS[src];
+  el.title = src === 'external-gnss'
+    ? 'Sustained sub-meter accuracy: external GNSS receiver or Android mock location'
+    : src === 'coarse'
+      ? 'Network-level position - no GNSS-quality fix'
+      : 'Phone GNSS (typically \u00b15-15 m)';
 }
 
 /* ------------------------------------------------------------------- maps */
@@ -892,6 +923,7 @@ function sessionSnapshot() {
     fixCount: state.fixes.length,
     markerCount: state.markers.length,
     distanceM: state.distanceM,
+    positionSource: state.positionSource,
     lastFixAt: state.lastFix?.t ?? null,
     lastLat: state.lastFix?.lat ?? null,
     lastLon: state.lastFix?.lon ?? null,
@@ -938,6 +970,8 @@ async function startSession({ demo = false } = {}) {
   state.pendingSign = null;
   state.keyBuffer = '';
   state.demoIndex = 0;
+  state.accWindow = [];
+  state.positionSource = null;
   state.follow = true;
   state.mapFitted = false;
   state.tileErrorShown = false;
@@ -955,6 +989,7 @@ async function startSession({ demo = false } = {}) {
   $('#live-acc').textContent = '\u00b1-- m';
   setFixState('waiting', demo ? 'DEMO' : 'SEARCHING');
   updateStatusLine();
+  updatePositionChip();
   requestWakeLock();
   if (state.mediaKeepAlive) {
     const kept = await keepAlive.start();
@@ -1008,6 +1043,9 @@ async function resumeSession(session) {
   initLiveMap();
   state.mapTrack.setLatLngs(track.map(p => [p.lat, p.lon]));
   for (const m of markers) addMarkerToLiveMap(m);
+  state.accWindow = track.slice(-10).map(p => p.acc).filter(Number.isFinite);
+  state.positionSource = classifyAccuracy(state.accWindow)?.source || null;
+  updatePositionChip();
   if (state.lastFix) updateMapPosition(state.lastFix);
   renderLiveDerived();
   updateLiveUI();
@@ -1054,6 +1092,7 @@ async function finalizeStop(auto) {
   session.fixCount = state.fixes.length;
   session.markerCount = state.markers.length;
   session.distanceM = state.distanceM;
+  session.positionSource = state.positionSource;
 
   await appendEvent({ type: 'session_end', t: session.endedAt });
   try {
@@ -1343,6 +1382,8 @@ function renderReview() {
     ['Distance', formatLength(stats.distanceM)],
     ['Fixes', String(fixes.length)],
     ['Accuracy', stats.medianAcc !== null ? `\u00b1${Math.round(stats.medianAcc)} m` : '\u2014'],
+    ['Position', stats.position
+      ? (POSITION_LABELS[stats.position.source] || stats.position.source) : '\u2014'],
     ['Markers', String(markers.length)],
     ['Reports scored', String(stats.matched + stats.mismatched)],
     ['Mismatched', stats.matched + stats.mismatched
@@ -1585,6 +1626,7 @@ async function importRawFile(file) {
     startedAt: parsed.startedAt || fixes[0]?.t || Date.now(),
     endedAt: parsed.endedAt || fixes[fixes.length - 1]?.t || Date.now(),
     status: 'ended', demo: !!parsed.demo, source: parsed.source || 'imported',
+    positionSource: parsed.positionSource || stats.position?.source || null,
     fixCount: fixes.length, markerCount: markers.length, distanceM: stats.distanceM,
   };
   try {
@@ -2042,6 +2084,7 @@ async function init() {
     finalizeStop,
     importRawFile,
     keepAlive,
+    acceptFix,
   };
 }
 

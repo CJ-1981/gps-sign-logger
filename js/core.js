@@ -151,6 +151,52 @@ export function mismatchBucket(lengthM) {
 }
 
 /**
+ * Classify the position source from recorded fix accuracies.
+ * Sustained sub-meter accuracy never comes from a phone GNSS chip: it means
+ * an external receiver or an Android mock-location provider (e.g. BT RTK).
+ * A median of 50 m or worse is network-level (no GNSS-quality fix).
+ * Returns {source, median} or null without usable accuracies.
+ */
+export function classifyAccuracy(accs) {
+  const vals = (accs || []).filter(a => Number.isFinite(a));
+  if (!vals.length) return null;
+  const sorted = [...vals].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  const max = sorted[sorted.length - 1];
+  if (vals.length >= 5 && max < 1.0) {
+    return { source: 'external-gnss', median };
+  }
+  if (median >= 50) return { source: 'coarse', median };
+  return { source: 'phone-gnss', median };
+}
+
+export const POSITION_LABELS = {
+  'external-gnss': 'ext GNSS?',
+  'phone-gnss': 'phone GNSS',
+  coarse: 'coarse fix',
+};
+
+/**
+ * Session-level classification for exports: flags a session as external-GNSS
+ * when any run of >= 5 consecutive fixes is sub-meter (a mixed phone/external
+ * session still used an external source for part of the drive), otherwise
+ * falls back to the median-based rule.
+ */
+export function classifyTrackPosition(accsAll) {
+  const accs = (accsAll || []).filter(a => Number.isFinite(a));
+  if (!accs.length) return null;
+  const sorted = [...accs].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  let run = 0;
+  for (const a of accs) {
+    run = a < 1.0 ? run + 1 : 0;
+    if (run >= 5) return { source: 'external-gnss', median };
+  }
+  if (median >= 50) return { source: 'coarse', median };
+  return { source: 'phone-gnss', median };
+}
+
+/**
  * Chronological sign-vs-ADAS state machine over the track (desktop parity).
  * track: [{lat, lon, alt, t}] ; markers: [{lat, lon, sign, adas, ...}]
  * Returns [{i0, i1, length_m, closed, markers}].
@@ -634,6 +680,7 @@ export function computeStats(track, markers, rawFixCount = track.length) {
   const totalMismatchM = segments.reduce((a, s) => a + s.length_m, 0);
   return {
     fixCount: track.length, rawFixCount, distanceM, medianAcc,
+    position: classifyTrackPosition(accs),
     segments, matched, mismatched, confusion, buckets,
     closed, medianClosed, totalMismatchM,
   };
@@ -660,6 +707,13 @@ export function buildSummary({ sessionName, connInfo, startedAt, endedAt,
     `Duration:    ${fmtClock(durS * 1000)}`,
     `Fixes:       ${rawFixCount ?? s.rawFixCount}`
     + (s.medianAcc !== null ? ` (median accuracy \u00b1${Math.round(s.medianAcc)} m)` : ''),
+    ...(s.position
+      ? [`Position:    ${POSITION_LABELS[s.position.source] || s.position.source}`
+        + ` (median \u00b1${s.position.median < 1
+          ? s.position.median.toFixed(1) : Math.round(s.position.median)} m)`
+        + (s.position.source === 'external-gnss'
+          ? ' - external receiver or mock location' : '')]
+      : []),
     '',
     'Track',
     '-'.repeat(46),
@@ -728,6 +782,7 @@ export function buildRawJsonl(session, fixes, events) {
     id: session.id, name: session.name, createdAt: session.createdAt,
     startedAt: session.startedAt, endedAt: session.endedAt, status: session.status,
     demo: !!session.demo, source: session.source || 'mobile-gnss',
+    positionSource: session.positionSource || null,
   })];
   // Internal DB keys stay out of the portable raw layer. Events carry their
   // kind in `event` so the outer record stays identifiable as an event.
@@ -754,6 +809,7 @@ export function parseRawJsonl(text) {
       session.createdAt = rec.createdAt; session.startedAt = rec.startedAt;
       session.endedAt = rec.endedAt; session.status = rec.status || 'ended';
       session.demo = !!rec.demo; session.source = rec.source || 'mobile-gnss';
+      session.positionSource = rec.positionSource || null;
     } else if (rec.type === 'fix') {
       session.fixes.push(rec);
     } else if (rec.type === 'event') {

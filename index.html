@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=1.0.5">
+<link rel="stylesheet" href="styles.css?v=1.0.8">
 </head>
 <body>
 
@@ -73,6 +73,7 @@
           <span id="fix-pill" class="fix-pill waiting">WAITING</span>
           <span id="live-speed" class="speed">--<small>km/h</small></span>
           <span id="live-acc" class="chip">&plusmn;-- m</span>
+          <span id="live-src" class="chip" title="Phone GNSS (typically ±5-15 m)">phone GNSS</span>
         </div>
         <div class="status-row2">
           <span id="live-time" title="Session duration">00:00:00</span>
@@ -275,6 +276,11 @@
       receiver. The app shows the live accuracy and refuses captures when the fix is
       older than 5 s or worse than 150 m. Accuracy is stored with every marker and
       exported in the CSV/KML.</p>
+    <p>The position chip next to the accuracy classifies the source:
+      <b>phone GNSS</b> (typical), <b>ext GNSS?</b> when accuracy stays below 1 m
+      (external receiver or Android mock-location provider), <b>coarse fix</b> for
+      network-level positions. The detected source is stored with the session and
+      printed in the summary export.</p>
     <h3>Keeping the phone awake</h3>
     <p>While a session is recording the app holds two keep-awake mechanisms:</p>
     <ul>
@@ -315,7 +321,7 @@
   </div>
 </section>
 
-<script src="vendor/leaflet.js?v=1.0.5"></script>
-<script type="module" src="js/app.js?v=1.0.5"></script>
+<script src="vendor/leaflet.js?v=1.0.8"></script>
+<script type="module" src="js/app.js?v=1.0.8"></script>
 </body>
 </html>

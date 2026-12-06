@@ -7,8 +7,8 @@
 
 import {
   fmtClock, fmtLocal, formatLength,
-  signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS,
-} from './core.js';
+  signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS, POSITION_LABELS,
+} from './core.js?v=1.0.8';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -194,6 +194,9 @@ export async function buildDashboardHtml({ sessionName, startedAt, endedAt, trac
     `<span class="chip"><b>${stats.segments.length}</b> mismatch seg.</span>`,
     stats.medianAcc !== null
       ? `<span class="chip">accuracy <b>\u00b1${Math.round(stats.medianAcc)} m</b></span>` : '',
+    stats.position
+      ? `<span class="chip">position <b>${escapeHtml(POSITION_LABELS[stats.position.source]
+        || stats.position.source)}</b></span>` : '',
   ].join('');
 
   const bucketRows = MISMATCH_BUCKETS

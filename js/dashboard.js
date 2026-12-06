@@ -8,7 +8,8 @@
 import {
   fmtClock, fmtLocal, formatLength,
   signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS, POSITION_LABELS,
-} from './core.js?v=1.0.20';
+  segmentInfoByMarker,
+} from './core.js?v=1.0.21';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -138,6 +139,7 @@ const VIEWER_JS = `
       (m.acc != null ? '<div class="row">Accuracy: &plusmn;' + Math.round(m.acc) + ' m</div>' : '') +
       (m.speed != null ? '<div class="row">Speed: ' + m.speed.toFixed(1) + ' km/h</div>' : '') +
       (m.text ? '<div class="row">&ldquo;' + esc(m.text) + '&rdquo;</div>' : '') +
+      (m.seg ? '<div class="row' + (m.verdict === 'mismatch' ? ' mismatch' : '') + '">' + segTxt(m.seg) + '</div>' : '') +
       '<div class="row">' + verdict + '</div></div>'
     );
     all.push([m.lat, m.lon]);
@@ -150,6 +152,11 @@ const VIEWER_JS = `
   function esc(s){return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
   });}
+  function segTxt(s){
+    var l = s.len >= 1000 ? (s.len / 1000).toFixed(2) + ' km' : Math.round(s.len) + ' m';
+    return s.role === 'closed' ? 'closed seg ≤ ' + l
+      : (s.closed ? 'seg ≤ ' + l : 'miss ≥ ' + l);
+  }
   function render(){
     var cat = sel.value;
     var shown = markers.filter(function(x){ return cat === 'all' || x.data.category === cat; });
@@ -162,7 +169,8 @@ const VIEWER_JS = `
       return '<tr data-i="' + markers.indexOf(x) + '">' +
         '<td>' + esc(m.time.slice(11)) + '<div class="small">' + esc(m.time_utc.slice(11)) + ' UTC</div></td>' +
         '<td><span class="dot" style="background:' + m.color + '"></span>' + esc(m.label) +
-        '<div class="small">' + esc(m.sign || 'no sign') + ' &middot; ADAS ' + esc(m.adas) + '</div></td>' +
+        '<div class="small">' + esc(m.sign || 'no sign') + ' &middot; ADAS ' + esc(m.adas)
+        + (m.seg ? ' &middot; ' + segTxt(m.seg) : '') + '</div></td>' +
         '<td>' + badge + (m.acc != null ? '<div class="small">&plusmn;' + Math.round(m.acc) + ' m</div>' : '') + '</td>' +
         '</tr>';
     }).join('') || '<tr><td colspan="3" style="color:#607d8b">No markers.</td></tr>';
@@ -181,6 +189,7 @@ const VIEWER_JS = `
 `;
 
 function buildPieces(track, markers, stats) {
+  const segInfo = segmentInfoByMarker(stats.segments);
   const data = {
     track: track.map(p => [+p.lat.toFixed(6), +p.lon.toFixed(6)]),
     segments: [],
@@ -192,6 +201,10 @@ function buildPieces(track, markers, stats) {
         : m.category === 'autobahn' ? '#ff6600'
           : m.category === 'remark' ? '#00aa00' : '#0b6bcb'),
       verdict: reportVerdict(m.sign, m.adas),
+      seg: segInfo.has(m.id)
+        ? { len: Math.round(segInfo.get(m.id).length_m),
+          closed: segInfo.get(m.id).closed, role: segInfo.get(m.id).role }
+        : null,
     })),
   };
   for (const s of stats.segments) {

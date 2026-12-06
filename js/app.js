@@ -10,12 +10,13 @@ import {
   SIGN_GROUPS, SPEED_VALUES, APP_VERSION, signValueOf,
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
   formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
+  segmentInfoByMarker, segmentTag,
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.20';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.20';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.20';
+} from './core.js?v=1.0.21';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.21';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.21';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -73,6 +74,7 @@ const state = {
   demoIndex: 0,
 
   review: null,
+  reviewFilter: 'all',
   reviewMap: null,
   reviewLayers: new Map(),
 
@@ -793,7 +795,12 @@ function updateLastEntry() {
 function updateMarkerUI() {
   updateStatusLine();
   $('#markers-sub').textContent = `${state.markers.length} marker(s) in this session`;
-  renderMarkerList($('#markers-list'), state.markers, { live: true });
+  renderMarkerList($('#markers-list'), state.markers,
+    { live: true, segmentInfo: liveSegmentInfo() });
+}
+
+function liveSegmentInfo() {
+  return segmentInfoByMarker(analyzeMismatches(state.track, state.markers));
 }
 
 function updatePositionChip() {
@@ -974,13 +981,19 @@ function markerPopupEl(marker) {
 
 /* -------------------------------------------------------------- live list */
 
-function renderMarkerList(root, markers, { live = false } = {}) {
+function renderMarkerList(root, markers,
+  { live = false, segmentInfo = null, filter = 'all' } = {}) {
   root.replaceChildren();
-  if (!markers.length) {
-    root.appendChild(div('session-empty', 'No markers yet.'));
+  const rows0 = filter === 'mismatch'
+    ? markers.filter(m => verdictOf(m) === 'mismatch')
+    : markers;
+  if (!rows0.length) {
+    root.appendChild(div('session-empty',
+      markers.length && filter === 'mismatch'
+        ? 'No mismatch markers in this session.' : 'No markers yet.'));
     return;
   }
-  const rows = live ? [...markers].reverse() : markers;
+  const rows = live ? [...rows0].reverse() : rows0;
   for (const m of rows) {
     const row = div('marker-row');
     const dot = div('dot');
@@ -991,6 +1004,8 @@ function renderMarkerList(root, markers, { live = false } = {}) {
     if (m.adas !== null && m.adas !== undefined) meta.push('ADAS ' + adasText(m.adas));
     if (m.acc !== null && m.acc !== undefined) meta.push(`\u00b1${Math.round(m.acc)} m`);
     if (m.speed_kmh !== null && m.speed_kmh !== undefined) meta.push(`${Math.round(m.speed_kmh)} km/h`);
+    const segTagTxt = segmentTag(segmentInfo ? segmentInfo.get(m.id) : null);
+    if (segTagTxt) meta.push(segTagTxt);
     body.appendChild(div('meta', meta.join('  \u00b7  ')));
     if (m.text) body.appendChild(div('remark', m.text));
     const verdict = verdictOf(m);
@@ -1529,6 +1544,7 @@ function discardActiveSession() {
 
 function showReviewData(data) {
   state.review = data;
+  state.reviewFilter = 'all';
   showScreen('review');
   renderReview();
 }
@@ -1592,17 +1608,23 @@ function renderReview() {
     ['Mismatch seg.', `${stats.segments.length}<small> / ${formatLength(stats.totalMismatchM)}</small>`],
   ];
   for (const [k, v] of cards) {
-    const card = div('stat');
+    const clickable = k === 'Mismatched';
+    const card = document.createElement(clickable ? 'button' : 'div');
+    if (clickable) card.type = 'button';
+    card.className = 'stat' + (clickable ? ' stat-btn' : '');
+    if (clickable) {
+      card.id = 'stat-mismatched';
+      card.title = 'Click to show only mismatch markers';
+      card.setAttribute('aria-pressed', 'false');
+    }
     card.appendChild(div('k', k));
     const value = div('v');
     value.innerHTML = v;
     card.appendChild(value);
     statsRoot.appendChild(card);
   }
-
-  $('#review-marker-count').textContent =
-    `${markers.length} marker(s)  \u00b7  ${stats.mismatched} mismatch(es)`;
-  renderMarkerList($('#review-markers'), markers);
+  data.segmentInfo = segmentInfoByMarker(stats.segments);
+  renderReviewList();
 
   $('#btn-review-resume').classList.toggle('hidden', session.status !== 'active');
 
@@ -1610,6 +1632,33 @@ function renderReview() {
   $('#export-hint').textContent =
     `${filesPreview(session.name).join('  \u00b7  ')} are generated in the browser `
     + 'from the raw fix/event layer. On phones, Share is used when available.';
+}
+
+function renderReviewList() {
+  const data = state.review;
+  if (!data) return;
+  const { markers, segmentInfo } = data;
+  const filtered = state.reviewFilter === 'mismatch';
+  renderMarkerList($('#review-markers'), markers,
+    { segmentInfo, filter: state.reviewFilter });
+  const mismatchCount = markers.filter(m => verdictOf(m) === 'mismatch').length;
+  $('#review-marker-count').textContent = filtered
+    ? `showing ${mismatchCount} of ${markers.length} marker(s)`
+    : `${markers.length} marker(s)`;
+  const fbtn = $('#review-filter-btn');
+  fbtn.textContent = `${mismatchCount} mismatch(es)`;
+  fbtn.classList.toggle('active', filtered);
+  fbtn.setAttribute('aria-pressed', String(filtered));
+  const card = $('#stat-mismatched');
+  if (card) {
+    card.classList.toggle('active', filtered);
+    card.setAttribute('aria-pressed', String(filtered));
+  }
+}
+
+function setReviewFilter(on) {
+  state.reviewFilter = on ? 'mismatch' : 'all';
+  renderReviewList();
 }
 
 function filesPreview(name) {
@@ -2178,13 +2227,15 @@ function bindEvents() {
     startGeo();
   });
   $('#live-markers').addEventListener('click', () => {
-    renderMarkerList($('#markers-list'), state.markers, { live: true });
+    renderMarkerList($('#markers-list'), state.markers,
+      { live: true, segmentInfo: liveSegmentInfo() });
     $('#markers-sub').textContent = `${state.markers.length} marker(s) in this session`;
     showSheet(sheetById('sheet-markers'));
   });
   $('#btn-undo-sheet').addEventListener('click', async () => {
     await undoMarker();
-    renderMarkerList($('#markers-list'), state.markers, { live: true });
+    renderMarkerList($('#markers-list'), state.markers,
+      { live: true, segmentInfo: liveSegmentInfo() });
   });
   $('#btn-clear-markers').addEventListener('click', clearMarkers);
 
@@ -2268,6 +2319,14 @@ function bindEvents() {
   });
   $('#btn-review-delete').addEventListener('click', () => {
     if (state.review) confirmDelete(state.review.session);
+  });
+  $('#review-filter-btn').addEventListener('click', () => {
+    setReviewFilter(state.reviewFilter !== 'mismatch');
+  });
+  $('#review-stats').addEventListener('click', event => {
+    if (event.target.closest('#stat-mismatched')) {
+      setReviewFilter(state.reviewFilter !== 'mismatch');
+    }
   });
 
   // sheets / backdrop

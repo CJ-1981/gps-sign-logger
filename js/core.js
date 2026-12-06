@@ -7,7 +7,7 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.0.20-web';
+export const APP_VERSION = '1.0.21-web';
 export const APP_VERSION_BASE = '1.11.2';
 
 export const SPEED_VALUES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
@@ -162,6 +162,33 @@ export function mismatchBucket(lengthM) {
 }
 
 /**
+ * Map marker id -> the mismatch segment it belongs to: role 'in' for the
+ * mismatching reports inside a segment, role 'closed' for the matching
+ * report that ended it. Lets every marker row show its segment length.
+ */
+export function segmentInfoByMarker(segments) {
+  const map = new Map();
+  for (const s of segments || []) {
+    for (const m of s.markers) {
+      map.set(m.id, { length_m: s.length_m, closed: s.closed, role: 'in' });
+    }
+    if (s.closed && s.closedBy) {
+      map.set(s.closedBy, { length_m: s.length_m, closed: true, role: 'closed' });
+    }
+  }
+  return map;
+}
+
+/** Short human tag for a marker's segment, '' when it has none. */
+export function segmentTag(info) {
+  if (!info) return '';
+  if (info.role === 'closed') return `closed seg \u2264 ${formatLength(info.length_m)}`;
+  return info.closed
+    ? `seg \u2264 ${formatLength(info.length_m)}`
+    : `miss \u2265 ${formatLength(info.length_m)}`;
+}
+
+/**
  * Classify the position source from recorded fix accuracies.
  * Sustained sub-meter accuracy never comes from a phone GNSS chip: it means
  * an external receiver or an Android mock-location provider (e.g. BT RTK).
@@ -235,6 +262,7 @@ export function analyzeMismatches(track, markers) {
       if (openSeg) {
         openSeg.i1 = Math.max(openSeg.i1, idx);
         openSeg.closed = true;
+        openSeg.closedBy = m.id;   // web addition: which report closed it
         segments.push(openSeg);
         openSeg = null;
       }
@@ -426,7 +454,7 @@ function coordStr(track, i0, i1) {
     .join(' ');
 }
 
-function markerDescription(m) {
+function markerDescription(m, segInfo) {
   let desc = `Sign: ${m.sign || ''}\n`
     + `Category: ${m.category || ''}\n`
     + `Local time: ${m.time}\n`
@@ -443,11 +471,13 @@ function markerDescription(m) {
       : m.adas === 'unlimited' ? 'unlimited' : `${m.adas} km/h`;
     desc += `\nADAS shown: ${shown}`;
   }
+  const tag = segmentTag(segInfo ? segInfo.get(m.id) : null);
+  if (tag) desc += `\nSegment: ${tag}`;
   if (m.text) desc += `\nRemark: ${m.text}`;
   return desc;
 }
 
-function markerPlacemarks(markers, styleByCategory, speedStyleIds) {
+function markerPlacemarks(markers, styleByCategory, speedStyleIds, segInfo) {
   const out = [];
   for (const m of markers) {
     const key = speedStyleKey(m);
@@ -457,7 +487,7 @@ function markerPlacemarks(markers, styleByCategory, speedStyleIds) {
     out.push(
       '<Placemark>',
       `<name>${escapeXml(m.label)}</name>`,
-      `<description>${escapeXml(markerDescription(m))}</description>`,
+      `<description>${escapeXml(markerDescription(m, segInfo))}</description>`,
       `<styleUrl>${style}</styleUrl>`,
       '<Point>',
       `<coordinates>${m.lon.toFixed(6)},${m.lat.toFixed(6)},0</coordinates>`,
@@ -526,6 +556,7 @@ export function buildKml(track, markers, name) {
 
   const segments = analyzeMismatches(track, markers);
   const mismatched = new Set(segments.flatMap(s => s.markers.map(m => m.id)));
+  const segInfo = segmentInfoByMarker(segments);
 
   // GPS track: blue string(s), split around the red mismatch segments.
   if (track.length) {
@@ -597,7 +628,7 @@ export function buildKml(track, markers, name) {
         `<description>${escapeXml(sdesc.join('\n'))}</description>`,
         '<styleUrl>#mismatchStyle</styleUrl>',
         ...geom, '</Placemark>');
-      lines.push(...markerPlacemarks(s.markers, styleByCategory, speedStyleIds));
+      lines.push(...markerPlacemarks(s.markers, styleByCategory, speedStyleIds, segInfo));
     }
     lines.push('</Folder>');
   }
@@ -616,13 +647,13 @@ export function buildKml(track, markers, name) {
     const group = markers.filter(m => m.category === cat && !mismatched.has(m.id));
     if (!group.length) continue;
     lines.push('<Folder>', `<name>${escapeXml(title)} (${group.length})</name>`);
-    lines.push(...markerPlacemarks(group, styleByCategory, speedStyleIds));
+    lines.push(...markerPlacemarks(group, styleByCategory, speedStyleIds, segInfo));
     lines.push('</Folder>');
   }
   const rest = markers.filter(m => !known.has(m.category) && !mismatched.has(m.id));
   if (rest.length) {
     lines.push('<Folder>', `<name>Other (${rest.length})</name>`);
-    lines.push(...markerPlacemarks(rest, styleByCategory, speedStyleIds));
+    lines.push(...markerPlacemarks(rest, styleByCategory, speedStyleIds, segInfo));
     lines.push('</Folder>');
   }
 

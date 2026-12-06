@@ -13,9 +13,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.8';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.8';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.8';
+} from './core.js?v=1.0.9';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.9';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.9';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -66,6 +66,7 @@ const state = {
   keyTimer: null,
   openSheet: null,
   confirmCb: null,
+  renameTarget: null,
 
   demoTimer: null,
   demoRoute: null,
@@ -1270,6 +1271,15 @@ async function renderHomeSessions() {
       ev.stopPropagation();
       openReview(session);
     });
+    const ren = document.createElement('button');
+    ren.className = 'btn small ghost';
+    ren.textContent = '\u270e';
+    ren.title = 'Rename session';
+    ren.setAttribute('aria-label', `Rename ${session.name}`);
+    ren.addEventListener('click', ev => {
+      ev.stopPropagation();
+      openRename(session);
+    });
     const del = document.createElement('button');
     del.className = 'btn small ghost';
     del.textContent = 'Delete';
@@ -1277,11 +1287,62 @@ async function renderHomeSessions() {
       ev.stopPropagation();
       confirmDelete(session);
     });
-    actions.append(open, del);
+    actions.append(open, ren, del);
     item.append(grow, actions);
     item.addEventListener('click', () => openReview(session));
     root.appendChild(item);
   }
+}
+
+function openRename(session) {
+  if (!session) return;
+  state.renameTarget = session;
+  $('#rename-input').value = session.name || '';
+  showSheet(sheetById('sheet-rename'));
+  if (window.matchMedia('(pointer: fine)').matches) {
+    setTimeout(() => {
+      const input = $('#rename-input');
+      input.focus();
+      input.select();
+    }, 260);
+  }
+}
+
+async function saveRename() {
+  const target = state.renameTarget;
+  if (!target) {
+    closeAllSheets();
+    return;
+  }
+  const name = $('#rename-input').value.trim();
+  if (!name) {
+    toast('Name is empty', 'warn');
+    return;
+  }
+  if (name.length > 80) {
+    toast('Name too long (max 80 characters)', 'warn');
+    return;
+  }
+  let stored = target;
+  try {
+    stored = (await store.getSession(target.id)) || target;
+    await store.putSession({ ...stored, name });
+  } catch (err) {
+    storageError(err);
+    return;
+  }
+  if (state.session?.id === target.id) state.session.name = name;
+  if (state.review?.session.id === target.id) {
+    state.review.session.name = name;
+    $('#review-title').textContent = name;
+    $('#export-hint').textContent =
+      `${filesPreview(name).join('  \u00b7  ')} are generated in the browser `
+      + 'from the raw fix/event layer. On phones, Share is used when available.';
+  }
+  state.renameTarget = null;
+  closeAllSheets();
+  renderHomeSessions();
+  toast('Renamed to ' + name);
 }
 
 function confirmDelete(session) {
@@ -1995,6 +2056,18 @@ function bindEvents() {
 
   // note sheet
   $('#btn-note-save').addEventListener('click', saveNote);
+
+  // rename sheet
+  $('#btn-rename-save').addEventListener('click', saveRename);
+  $('#rename-input').addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveRename();
+    }
+  });
+  $('#btn-review-rename').addEventListener('click', () => {
+    if (state.review) openRename(state.review.session);
+  });
 
   // confirm sheet
   $('#confirm-yes').addEventListener('click', async () => {

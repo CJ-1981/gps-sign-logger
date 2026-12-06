@@ -188,6 +188,10 @@ and press **Resume logging**. New fixes continue in the same session.
 While recording, a Web Lock prevents a second tab from starting/resuming a
 session in parallel.
 
+Sessions can be renamed with the pencil button in the session list or in the
+review header; the name drives export file names, the KML document name and
+the report titles.
+
 ### Raw JSONL schema
 
 ```json

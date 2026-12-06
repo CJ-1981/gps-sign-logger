@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=1.0.8">
+<link rel="stylesheet" href="styles.css?v=1.0.9">
 </head>
 <body>
 
@@ -113,7 +113,10 @@
           <h1 id="review-title">&nbsp;</h1>
           <p id="review-sub" class="sub"></p>
         </div>
-        <button id="btn-review-close" class="icon-btn" aria-label="Back to home">✕</button>
+        <div class="head-actions">
+          <button id="btn-review-rename" class="icon-btn" aria-label="Rename session" title="Rename session">✎</button>
+          <button id="btn-review-close" class="icon-btn" aria-label="Back to home">✕</button>
+        </div>
       </div>
 
       <div id="review-stats" class="stats-grid"></div>
@@ -207,6 +210,20 @@
   <div class="sheet-body">
     <textarea id="note-text" rows="3" placeholder="What did you observe?"></textarea>
     <button id="btn-note-save" class="btn primary wide">Save remark</button>
+  </div>
+</section>
+
+<!-- ---------------------------------------------------- rename sheet -->
+<section id="sheet-rename" class="sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+  <div class="sheet-head">
+    <div><h2 id="rename-title">Rename session</h2>
+      <p class="sub">The name is used for export file names, the KML document and reports.</p></div>
+    <button class="icon-btn sheet-close" aria-label="Cancel">✕</button>
+  </div>
+  <div class="sheet-body">
+    <input id="rename-input" class="rename-input" maxlength="80"
+           autocomplete="off" spellcheck="false" aria-label="Session name">
+    <button id="btn-rename-save" class="btn primary wide">Save name</button>
   </div>
 </section>
 
@@ -321,7 +338,7 @@
   </div>
 </section>
 
-<script src="vendor/leaflet.js?v=1.0.8"></script>
-<script type="module" src="js/app.js?v=1.0.8"></script>
+<script src="vendor/leaflet.js?v=1.0.9"></script>
+<script type="module" src="js/app.js?v=1.0.9"></script>
 </body>
 </html>

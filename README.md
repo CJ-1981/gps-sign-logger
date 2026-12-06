@@ -195,6 +195,33 @@ Location requires HTTPS (or `localhost`) and a user gesture - the Start button.
 If the permission is blocked, the pill turns **NO PERMISSION** and a toast
 explains how to retry; the app never fabricates a position.
 
+## Keeping the phone awake during a drive
+
+While a session is recording, the app combines two keep-awake mechanisms:
+
+| Mechanism | Effect |
+|---|---|
+| Screen wake lock (`navigator.wakeLock`) | Display does not auto-lock while the page is visible; re-acquired automatically when the tab becomes visible again |
+| Silent media playback (looping silent WAV + `MediaMetadata`) | Marks the tab as media playback: Android Chrome exempts playing tabs from intensive throttling/freezing and shows a *Recording GPS session* notification (pause on it is intercepted and re-asserted); iOS Safari keeps the page process alive across app switches |
+
+Operating-system limits no web page can override:
+
+- **iOS** delivers no web geolocation while Safari is backgrounded or the
+  screen is locked - even during media playback. For the drive, set
+  *Settings → Display & Brightness → Auto-Lock → Never* (or use Guided
+  Access) and keep Safari in front.
+- **Android** battery optimization can still restrict the browser: set the
+  browser to *Unrestricted* battery use; *Developer options → Stay awake*
+  keeps the screen on while charging. Charger + mount is the recommended
+  test setup.
+- **True background logging** (screen off, app switched away) requires a
+  native shell - e.g. a Capacitor or TWA wrapper with a foreground location
+  service. It is not possible in a browser tab.
+
+If the OS suspends the tab anyway, nothing is lost: every fix and event is
+already in IndexedDB, and the active session can be resumed from **Recent
+sessions**.
+
 ## Differences from the desktop tool
 
 - **Position source** is the phone's GNSS, not a USB NMEA receiver. There is no

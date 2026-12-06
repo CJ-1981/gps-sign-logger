@@ -955,6 +955,11 @@ async function startSession({ demo = false } = {}) {
   setFixState('waiting', demo ? 'DEMO' : 'SEARCHING');
   updateStatusLine();
   requestWakeLock();
+  const kept = await keepAlive.start();
+  if (!kept) {
+    toast('Keep-awake audio was blocked - the screen may lock. '
+      + 'Keep the app open and the screen on.', 'warn', 6000);
+  }
   addBeforeUnload();
 
   if (demo) startDemo();
@@ -1005,6 +1010,7 @@ async function resumeSession(session) {
   updateLiveUI();
   updateMarkerUI();
   requestWakeLock();
+  keepAlive.start();
   addBeforeUnload();
   if (session.demo) {
     // Continue the simulated drive where the interrupted session left off.
@@ -1035,6 +1041,7 @@ async function finalizeStop(auto) {
   if (!state.session) return;
   stopGeo();
   stopDemo();
+  keepAlive.stop();
   releaseWakeLock();
   removeBeforeUnload();
 
@@ -1260,6 +1267,7 @@ function discardActiveSession() {
   if (!state.session) return;
   stopGeo();
   stopDemo();
+  keepAlive.stop();
   releaseWakeLock();
   removeBeforeUnload();
   dropSessionLock();
@@ -1595,7 +1603,12 @@ async function requestWakeLock() {
   if (!('wakeLock' in navigator) || state.wakeLock || !isLive()) return;
   try {
     state.wakeLock = await navigator.wakeLock.request('screen');
-    state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+    state.wakeLock.addEventListener('release', () => {
+      state.wakeLock = null;
+      // The OS drops the lock when the tab hides or power state changes;
+      // take it back as soon as we are visible and still recording.
+      if (isLive() && document.visibilityState === 'visible') requestWakeLock();
+    });
   } catch {
     state.wakeLock = null;   // battery saver or unsupported
   }
@@ -1605,6 +1618,104 @@ function releaseWakeLock() {
   try { state.wakeLock?.release(); } catch { /* ignore */ }
   state.wakeLock = null;
 }
+
+/* ------------------------------------------------- silent-media keep-awake */
+
+/**
+ * A looping, completely silent WAV played through an <audio> element makes
+ * the browser treat the page as media playback:
+ *  - Android Chrome exempts playing tabs from intensive background throttling
+ *    and freezing, and shows a media notification ("Recording GPS session")
+ *    that doubles as a recording indicator in the shade;
+ *  - iOS Safari keeps an active audio session running after the user leaves
+ *    the tab, so the page process is not suspended and the session resumes
+ *    instantly (iOS still delivers no geolocation while backgrounded - see
+ *    the help text).
+ * The samples are zeros at volume 1 (NOT muted: muted media does not keep an
+ * iOS audio session active), so nothing is audible.
+ */
+function silentWavDataUri(seconds = 2, rate = 8000) {
+  const n = seconds * rate;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const view = new DataView(buf);
+  const str = (off, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  str(0, 'RIFF');
+  view.setUint32(4, 36 + n * 2, true);
+  str(8, 'WAVE');
+  str(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);        // PCM
+  view.setUint16(22, 1, true);        // mono
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  str(36, 'data');
+  view.setUint32(40, n * 2, true);
+  // sample bytes stay zero = silence
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return 'data:audio/wav;base64,' + btoa(bin);
+}
+
+const keepAlive = {
+  audio: null,
+  active: false,
+
+  async start() {
+    if (!this.audio) {
+      this.audio = new Audio(silentWavDataUri());
+      this.audio.loop = true;
+      this.audio.volume = 1;
+      this.audio.preload = 'auto';
+      this.audio.setAttribute('playsinline', '');
+    }
+    try {
+      await this.audio.play();
+      this.active = true;
+    } catch {
+      this.active = false;   // autoplay policy or unsupported: warn once
+      return false;
+    }
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: 'Recording GPS session',
+          artist: 'GPS Sign Logger',
+        });
+        navigator.mediaSession.playbackState = 'playing';
+        // The pause button in the media notification must not kill the
+        // keep-alive while a session is recording.
+        navigator.mediaSession.setActionHandler('pause', () => {
+          if (isLive() && keepAlive.audio) {
+            keepAlive.audio.play().catch(() => {});
+            navigator.mediaSession.playbackState = 'playing';
+          }
+        });
+      } catch { /* metadata unsupported: keep-alive still works */ }
+    }
+    return true;
+  },
+
+  stop() {
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.currentTime = 0;
+    }
+    this.active = false;
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+        navigator.mediaSession.setActionHandler('pause', null);
+      } catch { /* ignore */ }
+    }
+  },
+};
 
 /* --------------------------------------------------------------- keyboard */
 
@@ -1915,6 +2026,7 @@ async function init() {
     demoTick,
     finalizeStop,
     importRawFile,
+    keepAlive,
   };
 }
 

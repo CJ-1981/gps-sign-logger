@@ -13,9 +13,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.16';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.16';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.16';
+} from './core.js?v=1.0.18';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.18';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.18';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -238,7 +238,14 @@ function renderSignGroups() {
         const face = button.sign.startsWith('Z33')
           ? roadFaceSvg(button.sign)
           : signFaceSvg(button.sign, group.category);
+        // the blue-square signs are hard to tell apart at button size, so
+        // they get double width and keep a short word next to the face
+        const word = button.sign === 'Z282' ? 'Unlimited'
+          : button.sign.startsWith('Z330') ? 'BAB'
+            : button.sign.startsWith('Z331') ? 'Motor road' : null;
+        if (word) b.classList.add('wide2');
         b.innerHTML = face
+          + (word ? `<span class="face-text">${word}</span>` : '')
           + (arrow ? `<span class="arrow">${arrow}</span>` : '');
         b.setAttribute('aria-label', button.label);
       } else {
@@ -316,10 +323,15 @@ function signFaceSvg(sign, category) {
 
 /* Blue-square pictograms: bridge-over-road = Autobahn (Z330), car =
  * motor road (Z331). Begin = white pictogram on blue; end = black
- * pictogram on white behind red diagonal stripes. */
+ * pictogram on white behind red diagonal stripes. The motorway symbol is
+ * drawn like the real Z330: two converging road edges passing under a
+ * bridge bar (a solid stem would read as a "T"). */
 function motorwayPict(fg) {
-  return `<g fill="${fg}"><path d="M16.4 32 L18.6 12 h2.8 L23.6 32 Z"/>`
-    + '<rect x="7" y="8.6" width="26" height="4.6" rx="1.2"/></g>';
+  return `<g fill="${fg}">`
+    + '<path d="M10.6 32 L17.6 16.4 h1.7 L15.4 32 Z"/>'
+    + '<path d="M29.4 32 L22.4 16.4 h-1.7 L24.6 32 Z"/>'
+    + '<rect x="8" y="8.6" width="24" height="4.2" rx="1.1"/>'
+    + '</g>';
 }
 
 function carPict(fg) {

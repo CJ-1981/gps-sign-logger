@@ -398,6 +398,8 @@ textarea:focus, .adas-input-row input:focus { outline: 2px solid rgba(11, 107, 2
 }
 .sign-btn svg { width: 34px; height: 34px; flex: 0 0 auto; display: block; }
 .sign-btn .arrow { font-size: 13px; font-weight: 700; color: var(--muted); }
+.sign-btn .face-text { font-size: 12.5px; font-weight: 700; letter-spacing: .02em; }
+.sign-btn.wide2 { grid-column: span 2; gap: 7px; }
 .sign-btn:hover { border-color: var(--muted); }
 .sign-btn:active { background: var(--surface-2); transform: translateY(1px); }
 .sign-btn.wide-btn { grid-column: 1 / -1; font-size: 14px; min-height: 46px; }

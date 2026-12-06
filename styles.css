@@ -127,6 +127,16 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .btn.wide { width: 100%; }
 .btn.small { min-height: 34px; padding: 5px 10px; font-size: 12.5px; border-radius: 9px; }
 .start-card .btn + .btn { margin-top: 9px; }
+.keepalive-toggle {
+  display: flex; gap: 9px; align-items: flex-start;
+  margin-top: 11px; font-size: 12.5px; color: var(--ink); cursor: pointer;
+}
+.keepalive-toggle input {
+  flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blue);
+}
+.keepalive-toggle em {
+  display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 1px;
+}
 .hint { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
 .footnote { text-align: center; color: #8494a0; font-size: 11.5px; margin: 8px 0 0; }
 

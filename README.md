@@ -202,7 +202,7 @@ While a session is recording, the app combines two keep-awake mechanisms:
 | Mechanism | Effect |
 |---|---|
 | Screen wake lock (`navigator.wakeLock`) | Display does not auto-lock while the page is visible; re-acquired automatically when the tab becomes visible again |
-| Silent media playback (looping silent WAV + `MediaMetadata`) | Marks the tab as media playback: Android Chrome exempts playing tabs from intensive throttling/freezing and shows a *Recording GPS session* notification (pause on it is intercepted and re-asserted); iOS Safari keeps the page process alive across app switches |
+| Silent media playback (looping silent WAV + `MediaMetadata`) | Marks the tab as media playback: Android Chrome exempts playing tabs from intensive throttling/freezing and shows a *Recording GPS session* notification; iOS Safari keeps the page process alive across app switches. If the car head unit or your music takes audio focus, the silent track yields (a toast explains) instead of fighting for focus; switch it off on the start screen if your head unit reacts to the phantom media source |
 
 Operating-system limits no web page can override:
 
@@ -221,6 +221,29 @@ Operating-system limits no web page can override:
 If the OS suspends the tab anyway, nothing is lost: every fix and event is
 already in IndexedDB, and the active session can be resumed from **Recent
 sessions**.
+
+## CarPlay and Android Auto
+
+Connecting to a head unit does not change the logging itself, but a few things
+are worth knowing:
+
+- The app is **never projected to the car display** - CarPlay/Android Auto only
+  expose certified native app categories (navigation, media, messaging). The
+  phone stays the control device: co-driver, mount, or a Bluetooth keyboard.
+- A USB connection charges the phone, which pairs well with Android's
+  *Stay awake* developer option; wireless CarPlay/AA provides no power.
+- The silent keep-alive track appears on the head unit as a media source
+  (*Recording GPS session*). Some head units auto-select the last active
+  session on connect - you then hear silence. If your car reacts badly to the
+  phantom source, untick **Silent media keep-alive** on the start screen; the
+  wake lock plus foreground operation still protect the recording.
+- Playing your own music through the car hands audio focus to it and pauses
+  the silent track: the keep-alive yields (a toast explains), while logging
+  continues unaffected as long as the browser stays in front with the screen
+  on. The app never fights the head unit for audio focus.
+- On iOS, moving *the phone's* Safari to the background stops web geolocation
+  as usual (head-unit activity does not); **Resume** picks the session back up
+  without losing data.
 
 ## Differences from the desktop tool
 

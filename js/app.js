@@ -78,6 +78,7 @@ const state = {
   storageWarned: false,
   tileErrorShown: false,
   geoWatchdog: null,
+  mediaKeepAlive: true,
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -955,10 +956,12 @@ async function startSession({ demo = false } = {}) {
   setFixState('waiting', demo ? 'DEMO' : 'SEARCHING');
   updateStatusLine();
   requestWakeLock();
-  const kept = await keepAlive.start();
-  if (!kept) {
-    toast('Keep-awake audio was blocked - the screen may lock. '
-      + 'Keep the app open and the screen on.', 'warn', 6000);
+  if (state.mediaKeepAlive) {
+    const kept = await keepAlive.start();
+    if (!kept) {
+      toast('Keep-awake audio was blocked - the screen may lock. '
+        + 'Keep the app open and the screen on.', 'warn', 6000);
+    }
   }
   addBeforeUnload();
 
@@ -1010,7 +1013,7 @@ async function resumeSession(session) {
   updateLiveUI();
   updateMarkerUI();
   requestWakeLock();
-  keepAlive.start();
+  if (state.mediaKeepAlive) keepAlive.start();
   addBeforeUnload();
   if (session.demo) {
     // Continue the simulated drive where the interrupted session left off.
@@ -1666,6 +1669,7 @@ function silentWavDataUri(seconds = 2, rate = 8000) {
 const keepAlive = {
   audio: null,
   active: false,
+  stopping: false,
 
   async start() {
     if (!this.audio) {
@@ -1674,7 +1678,18 @@ const keepAlive = {
       this.audio.volume = 1;
       this.audio.preload = 'auto';
       this.audio.setAttribute('playsinline', '');
+      // The OS pauses us when something else takes audio focus (the user's
+      // music, a CarPlay/Android Auto head unit). Never fight for focus:
+      // yield, say so once, and let wake lock + foreground carry the session.
+      this.audio.addEventListener('pause', () => {
+        if (this.stopping || !isLive() || !this.active) return;
+        this.active = false;
+        toast('Silent keep-alive was paused by the system (car head unit or '
+          + 'other media). Logging continues while the app stays in front.',
+        'warn', 6000);
+      });
     }
+    this.stopping = false;
     try {
       await this.audio.play();
       this.active = true;
@@ -1689,20 +1704,13 @@ const keepAlive = {
           artist: 'GPS Sign Logger',
         });
         navigator.mediaSession.playbackState = 'playing';
-        // The pause button in the media notification must not kill the
-        // keep-alive while a session is recording.
-        navigator.mediaSession.setActionHandler('pause', () => {
-          if (isLive() && keepAlive.audio) {
-            keepAlive.audio.play().catch(() => {});
-            navigator.mediaSession.playbackState = 'playing';
-          }
-        });
       } catch { /* metadata unsupported: keep-alive still works */ }
     }
     return true;
   },
 
   stop() {
+    this.stopping = true;
     if (this.audio) {
       this.audio.pause();
       this.audio.currentTime = 0;
@@ -1711,7 +1719,6 @@ const keepAlive = {
     if ('mediaSession' in navigator) {
       try {
         navigator.mediaSession.playbackState = 'none';
-        navigator.mediaSession.setActionHandler('pause', null);
       } catch { /* ignore */ }
     }
   },
@@ -1872,6 +1879,10 @@ function bindEvents() {
   $('#btn-demo').addEventListener('click', () => startSession({ demo: true }));
 
   $('#btn-import').addEventListener('click', () => $('#import-file').click());
+  $('#opt-keepalive').addEventListener('change', event => {
+    state.mediaKeepAlive = event.target.checked;
+    store.setMeta('mediaKeepAlive', state.mediaKeepAlive).catch(storageError);
+  });
   $('#import-file').addEventListener('change', async event => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -1997,6 +2008,10 @@ function bindEvents() {
 
 async function init() {
   $('#session-name').value = sessionNameFor();
+  try {
+    state.mediaKeepAlive = (await store.getMeta('mediaKeepAlive', true)) !== false;
+  } catch { /* storage down: default on */ }
+  $('#opt-keepalive').checked = state.mediaKeepAlive;
   for (const sheet of $$('.sheet')) {
     sheet.setAttribute('inert', '');
     sheet.setAttribute('aria-hidden', 'true');

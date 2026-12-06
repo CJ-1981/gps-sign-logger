@@ -10,7 +10,7 @@
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=1.0.4">
+<link rel="stylesheet" href="styles.css?v=1.0.5">
 </head>
 <body>
 
@@ -41,6 +41,12 @@
         <input id="session-name" autocomplete="off" spellcheck="false">
         <button id="btn-start" class="btn primary xl wide">Start logging</button>
         <button id="btn-demo" class="btn ghost wide">Try a demo drive</button>
+        <label class="keepalive-toggle" for="opt-keepalive">
+          <input type="checkbox" id="opt-keepalive" checked>
+          <span>Silent media keep-alive
+            <em>Also appears as a media source in CarPlay / Android Auto.
+            Switch off if your head unit reacts to it.</em></span>
+        </label>
         <p class="hint">You will be asked for location permission. Keep the page open
           while logging; the screen is kept awake where the browser allows it.</p>
       </div>
@@ -276,9 +282,12 @@
         the page is visible (re-acquired automatically when you return to the tab).</li>
       <li><b>Silent media playback</b> &mdash; a looping, inaudible audio track marks
         the tab as media playback. On Android this exempts it from background
-        freezing and shows a &ldquo;Recording GPS session&rdquo; media notification
-        (pause there is intercepted and re-asserted); on iOS it keeps the page
-        process alive when you switch apps.</li>
+        freezing and shows a &ldquo;Recording GPS session&rdquo; media notification;
+        on iOS it keeps the page process alive when you switch apps. If the car
+        head unit (CarPlay / Android Auto) or your music takes audio focus, the
+        silent track yields instead of fighting it &mdash; a toast explains, and
+        logging continues while the app stays in front. The keep-alive can be
+        switched off on the start screen.</li>
     </ul>
     <p>Operating-system limits no web page can override:</p>
     <ul>
@@ -306,7 +315,7 @@
   </div>
 </section>
 
-<script src="vendor/leaflet.js?v=1.0.4"></script>
-<script type="module" src="js/app.js?v=1.0.4"></script>
+<script src="vendor/leaflet.js?v=1.0.5"></script>
+<script type="module" src="js/app.js?v=1.0.5"></script>
 </body>
 </html>

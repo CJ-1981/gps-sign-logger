@@ -7,9 +7,9 @@
 
 import {
   fmtClock, fmtLocal, formatLength,
-  signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS, POSITION_LABELS,
-  segmentInfoByMarker,
-} from './core.js?v=1.0.21';
+  signColorHex, reportVerdict, markerVerdict, adasText, MISMATCH_BUCKETS,
+  POSITION_LABELS, segmentInfoByMarker,
+} from './core.js?v=1.1.0';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -132,6 +132,7 @@ const VIEWER_JS = `
     var verdict = m.verdict === 'match' ? '<span style="color:#1b7f3b;font-weight:600">match</span>'
       : m.verdict === 'mismatch' ? '<span style="color:#a51f1f;font-weight:600">mismatch</span>'
       : '<span style="color:#607d8b">not scored</span>';
+    if (m.ovr) verdict += ' <span style="color:#607d8b;font-size:10px">(manual)</span>';
     mk.bindPopup(
       '<div class="popup"><b>' + esc(m.label) + '</b>' +
       '<div class="row">' + esc(m.time) + ' &middot; ' + esc(m.time_utc) + ' UTC</div>' +
@@ -140,6 +141,7 @@ const VIEWER_JS = `
       (m.speed != null ? '<div class="row">Speed: ' + m.speed.toFixed(1) + ' km/h</div>' : '') +
       (m.text ? '<div class="row">&ldquo;' + esc(m.text) + '&rdquo;</div>' : '') +
       (m.seg ? '<div class="row' + (m.verdict === 'mismatch' ? ' mismatch' : '') + '">' + segTxt(m.seg) + '</div>' : '') +
+      (m.ovr ? '<div class="row">Verdict: manual override</div>' : '') +
       '<div class="row">' + verdict + '</div></div>'
     );
     all.push([m.lat, m.lon]);
@@ -163,9 +165,10 @@ const VIEWER_JS = `
     document.getElementById('shown').textContent = shown.length + ' / ' + markers.length;
     tbody.innerHTML = shown.map(function(x, i){
       var m = x.data;
-      var badge = m.verdict === 'match' ? '<span class="badge match">match</span>'
+      var badge = (m.verdict === 'match' ? '<span class="badge match">match</span>'
         : m.verdict === 'mismatch' ? '<span class="badge mismatch">mismatch</span>'
-        : '<span class="badge na">n/a</span>';
+        : '<span class="badge na">n/a</span>')
+        + (m.ovr ? ' <span class="badge na">manual</span>' : '');
       return '<tr data-i="' + markers.indexOf(x) + '">' +
         '<td>' + esc(m.time.slice(11)) + '<div class="small">' + esc(m.time_utc.slice(11)) + ' UTC</div></td>' +
         '<td><span class="dot" style="background:' + m.color + '"></span>' + esc(m.label) +
@@ -200,7 +203,8 @@ function buildPieces(track, markers, stats) {
       color: signColorHex(m.sign) || (m.category === 'no_sign' ? '#333333'
         : m.category === 'autobahn' ? '#ff6600'
           : m.category === 'remark' ? '#00aa00' : '#0b6bcb'),
-      verdict: reportVerdict(m.sign, m.adas),
+      verdict: markerVerdict(m),
+      ovr: !!m.verdictOverride,
       seg: segInfo.has(m.id)
         ? { len: Math.round(segInfo.get(m.id).length_m),
           closed: segInfo.get(m.id).closed, role: segInfo.get(m.id).role }

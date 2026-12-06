@@ -429,6 +429,25 @@ textarea:focus, .adas-input-row input:focus { outline: 2px solid rgba(11, 107, 2
 .sheet-actions { display: flex; gap: 8px; margin-top: 14px; }
 .sheet-actions .btn { flex: 1; }
 
+/* marker rows: badge + edit side column */
+.marker-row .row-side { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.row-edit {
+  border: 1px solid var(--line-strong); background: var(--surface);
+  border-radius: 8px; width: 34px; height: 34px;
+  font-size: 15px; color: var(--muted); display: grid; place-items: center;
+}
+.row-edit:hover { color: var(--ink); border-color: var(--muted); }
+
+/* edit sheet: selected sign + adas quick states + verdict selector */
+.sign-btn.sel { border-color: var(--blue); box-shadow: inset 0 0 0 2px rgba(11, 107, 203, .35); }
+.adas-quick .btn.on { background: var(--blue); border-color: var(--blue-dark); color: #fff; }
+:root[data-theme='dark'] .adas-quick .btn.on { color: #08243c; }
+.verdict-select { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.verdict-select .btn.on { background: var(--blue); border-color: var(--blue-dark); color: #fff; }
+:root[data-theme='dark'] .verdict-select .btn.on { color: #08243c; }
+#edit-verdict-mismatch.on { background: var(--red); border-color: var(--red-dark); color: #fff; }
+:root[data-theme='dark'] #edit-verdict-mismatch.on { color: #3a0d0d; }
+
 /* toasts */
 .toasts {
   position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--safe-b));

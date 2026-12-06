@@ -23,7 +23,7 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=1.0.21">
+<link rel="stylesheet" href="styles.css?v=1.1.0">
 </head>
 <body>
 
@@ -76,7 +76,7 @@
         <div id="session-list" class="session-list"></div>
       </div>
 
-      <p class="footnote"><span id="app-version">v1.0.21-web</span> &middot;
+      <p class="footnote"><span id="app-version">v1.1.0-web</span> &middot;
         <a href="https://github.com/CJ-1981/gps-sign-logger" target="_blank" rel="noopener">source on GitHub</a> &middot;
         data never leaves this device</p>
     </section>
@@ -233,6 +233,40 @@
   </div>
 </section>
 
+<!-- ----------------------------------------------------- edit sheet -->
+<section id="sheet-edit" class="sheet" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+  <div class="sheet-head">
+    <div><h2 id="edit-title">Edit marker</h2>
+      <p id="edit-capture" class="sub"></p></div>
+    <button class="icon-btn sheet-close" aria-label="Cancel">✕</button>
+  </div>
+  <div class="sheet-body">
+    <label class="note-label" for="edit-sign-groups">Sign</label>
+    <div id="edit-sign-groups"></div>
+    <label class="note-label" for="edit-adas-value">ADAS display</label>
+    <div class="adas-quick">
+      <button class="btn" id="edit-adas-none">none</button>
+      <button class="btn" id="edit-adas-unlimited">unlimited</button>
+      <button class="btn" id="edit-adas-skip">Skip</button>
+    </div>
+    <div class="adas-input-row">
+      <input id="edit-adas-value" type="text" inputmode="numeric" pattern="[0-9]*"
+             maxlength="3" placeholder="value" aria-label="ADAS value in km/h">
+      <span class="unit">km/h</span>
+    </div>
+    <div class="adas-presets" id="edit-adas-presets"></div>
+    <label class="note-label" for="edit-remark">Remark</label>
+    <textarea id="edit-remark" rows="2" placeholder="Correction note (optional)"></textarea>
+    <label class="note-label">Verdict override</label>
+    <div class="verdict-select">
+      <button class="btn" id="edit-verdict-auto" title="Score with the ISA model">Auto</button>
+      <button class="btn" id="edit-verdict-match" title="Force match">Match</button>
+      <button class="btn" id="edit-verdict-mismatch" title="Force mismatch">Mismatch</button>
+    </div>
+    <button id="btn-edit-save" class="btn primary wide">Save changes</button>
+  </div>
+</section>
+
 <!-- ---------------------------------------------------- rename sheet -->
 <section id="sheet-rename" class="sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title">
   <div class="sheet-head">
@@ -358,7 +392,7 @@
   </div>
 </section>
 
-<script src="vendor/leaflet.js?v=1.0.21"></script>
-<script type="module" src="js/app.js?v=1.0.21"></script>
+<script src="vendor/leaflet.js?v=1.1.0"></script>
+<script type="module" src="js/app.js?v=1.1.0"></script>
 </body>
 </html>

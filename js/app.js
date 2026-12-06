@@ -10,13 +10,13 @@ import {
   SIGN_GROUPS, SPEED_VALUES, APP_VERSION, signValueOf,
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
   formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
-  segmentInfoByMarker, segmentTag,
+  segmentInfoByMarker, segmentTag, markerVerdict, applyMarkerEdit,
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.21';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.21';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.21';
+} from './core.js?v=1.1.0';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.1.0';
+import { buildDashboardHtml } from './dashboard.js?v=1.1.0';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -68,6 +68,10 @@ const state = {
   openSheet: null,
   confirmCb: null,
   renameTarget: null,
+  editTarget: null,
+  editSign: '',
+  editAdasVal: null,
+  editVerdict: null,
 
   demoTimer: null,
   demoRoute: null,
@@ -130,7 +134,7 @@ function markerColor(m) {
 }
 
 function verdictOf(m) {
-  return reportVerdict(m.sign, m.adas);
+  return markerVerdict(m);   // honours manual overrides
 }
 
 function nowForSession() {
@@ -215,8 +219,7 @@ function showConfirm({ title, body, yes = 'Confirm', danger = true, onYes }) {
 
 /* ------------------------------------------------------------- sign sheets */
 
-function renderSignGroups() {
-  const root = $('#sign-groups');
+function renderSignGroups(root = $('#sign-groups')) {
   if (root.dataset.ready) return;
   for (const group of SIGN_GROUPS) {
     const section = div('sign-group');
@@ -263,6 +266,20 @@ function renderSignGroups() {
     root.appendChild(section);
   }
   root.dataset.ready = '1';
+}
+
+function renderAdasPresetsInto(root) {
+  root.replaceChildren();
+  for (const v of SPEED_VALUES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn';
+    b.innerHTML = signFaceSvg(`Z274-${v}`, 'limit');
+    b.title = `${v} km/h shown on the display`;
+    b.setAttribute('aria-label', `${v} km/h`);
+    b.dataset.value = String(v);
+    root.appendChild(b);
+  }
 }
 
 function renderAdasPresets() {
@@ -972,6 +989,9 @@ function markerPopupEl(marker) {
   if (marker.speed_kmh !== null && marker.speed_kmh !== undefined) rows.push(`Speed: ${marker.speed_kmh.toFixed(1)} km/h`);
   if (marker.text) rows.push(`\u201c${marker.text}\u201d`);
   const verdict = verdictOf(marker);
+  if (marker.verdictOverride) {
+    rows.push(`Verdict: ${verdict} (manual override)`);
+  }
   rows.push(verdict === 'match' ? 'Verdict: match'
     : verdict === 'mismatch' ? 'Verdict: mismatch' : 'Verdict: not scored');
   for (const line of rows) root.appendChild(div('row', line));
@@ -1010,14 +1030,146 @@ function renderMarkerList(root, markers,
     if (m.text) body.appendChild(div('remark', m.text));
     const verdict = verdictOf(m);
     const badge = div('verdict ' + (verdict || 'na'),
-      verdict === 'match' ? 'match' : verdict === 'mismatch' ? 'mismatch' : '\u2014');
-    row.append(dot, body, badge);
+      (verdict === 'match' ? 'match' : verdict === 'mismatch' ? 'mismatch' : '\u2014')
+      + (m.verdictOverride ? ' *' : ''));
+    if (m.verdictOverride) badge.title = 'manual override';
+    const side = div('row-side');
+    side.appendChild(badge);
+    if (!live) {
+      const edit = document.createElement('button');
+      edit.className = 'row-edit';
+      edit.textContent = '\u270e';
+      edit.title = 'Edit marker (sign, ADAS, remark, verdict)';
+      edit.setAttribute('aria-label', 'Edit ' + m.label);
+      edit.addEventListener('click', ev => {
+        ev.stopPropagation();
+        openMarkerEdit(m);
+      });
+      side.appendChild(edit);
+    }
+    row.append(dot, body, side);
     if (!live) {
       row.classList.add('clickable');
       row.addEventListener('click', () => focusReviewMarker(m));
     }
     root.appendChild(row);
   }
+}
+
+/* ------------------------------------------------------------ marker edit */
+
+/**
+ * Edits are appended to the raw event log as `edit` events - the original
+ * capture is never rewritten - so they survive reload/crash and flow into
+ * every export through the standard replay.
+ */
+async function appendEditEvent(sessionId, markerId, patch) {
+  if (state.session && state.session.id === sessionId) {
+    await appendEvent({ type: 'edit', markerId, patch });
+    return true;
+  }
+  const events = await store.getEvents(sessionId);
+  const seq = (events.length ? events[events.length - 1].seq : 0) + 1;
+  const rec = { type: 'edit', markerId, patch, t: Date.now(), sessionId, seq };
+  try {
+    await store.appendEvent(rec);
+  } catch (err) {
+    storageError(err);
+    return false;
+  }
+  return true;
+}
+
+function syncEditSignSel() {
+  for (const btn of document.querySelectorAll('#edit-sign-groups .sign-btn')) {
+    btn.classList.toggle('sel', btn.dataset.sign === (state.editSign || ''));
+  }
+}
+
+function syncEditAdasUi() {
+  const v = state.editAdasVal;
+  const input = $('#edit-adas-value');
+  input.value = Number.isFinite(v) ? String(v) : '';
+  for (const id of ['none', 'unlimited', 'skip']) {
+    $('#edit-adas-' + id).classList.toggle('on',
+      v === (id === 'skip' ? null : id));
+  }
+}
+
+function syncEditVerdictUi() {
+  $('#edit-verdict-auto').classList.toggle('on', !state.editVerdict);
+  $('#edit-verdict-match').classList.toggle('on', state.editVerdict === 'match');
+  $('#edit-verdict-mismatch').classList.toggle('on', state.editVerdict === 'mismatch');
+}
+
+function openMarkerEdit(m) {
+  if (!m) return;
+  state.editTarget = m;
+  state.editSign = m.sign || '';
+  state.editAdasVal = m.adas === undefined ? null : m.adas;
+  state.editVerdict = m.verdictOverride || null;
+  $('#edit-capture').textContent =
+    `${m.label}  \u00b7  ${m.time} local  \u00b7  ${m.time_utc} UTC`;
+  $('#edit-remark').value = m.text || '';
+  renderSignGroups($('#edit-sign-groups'));
+  renderAdasPresetsInto($('#edit-adas-presets'));
+  syncEditSignSel();
+  syncEditAdasUi();
+  syncEditVerdictUi();
+  showSheet(sheetById('sheet-edit'));
+}
+
+async function saveMarkerEdit() {
+  const m = state.editTarget;
+  if (!m) {
+    closeAllSheets();
+    return;
+  }
+  let adas = state.editAdasVal;
+  if (typeof adas === 'string' && adas !== 'none' && adas !== 'unlimited') {
+    const v = parseInt(adas.trim(), 10);
+    if (!Number.isFinite(v) || v < 1 || v > 999) {
+      toast('Invalid ADAS value', 'warn');
+      return;
+    }
+    adas = v;
+  }
+  const patch = {};
+  if ((state.editSign || '') !== (m.sign || '')) patch.sign = state.editSign;
+  if (adas !== m.adas) patch.adas = adas;
+  const text = $('#edit-remark').value.trim();
+  if (text !== (m.text || '')) patch.text = text;
+  if ((state.editVerdict || null) !== (m.verdictOverride || null)) {
+    patch.verdictOverride = state.editVerdict || null;
+  }
+  if (!Object.keys(patch).length) {
+    toast('No changes');
+    closeAllSheets();
+    return;
+  }
+  const sessionId = state.review ? state.review.session.id
+    : (state.session ? state.session.id : null);
+  if (!sessionId) return;
+  const ok = await appendEditEvent(sessionId, m.id, patch);
+  if (!ok) return;
+  if (state.session && state.session.id === sessionId) {
+    const live = state.markers.find(x => x.id === m.id);
+    if (live) {
+      applyMarkerEdit(live, patch);
+      const layer = state.markerLayers.get(m.id);
+      if (layer) {
+        state.mapMarkers.removeLayer(layer);
+        state.markerLayers.delete(m.id);
+      }
+      addMarkerToLiveMap(live);
+      scheduleDerived();
+    }
+  }
+  closeAllSheets();
+  state.editTarget = null;
+  toast('\u2713 Marker updated');
+  const reviewSession = state.review ? state.review.session : null;
+  if (reviewSession) await openReview(reviewSession);   // stats/exports rebuilt
 }
 
 /* ------------------------------------------------------------ session lock */
@@ -2280,6 +2432,51 @@ function bindEvents() {
 
   // note sheet
   $('#btn-note-save').addEventListener('click', saveNote);
+
+  // edit sheet
+  $('#btn-edit-save').addEventListener('click', saveMarkerEdit);
+  $('#edit-sign-groups').addEventListener('click', event => {
+    const btn = event.target.closest('.sign-btn');
+    if (!btn) return;
+    state.editSign = btn.dataset.sign;
+    syncEditSignSel();
+  });
+  $('#edit-adas-none').addEventListener('click', () => {
+    state.editAdasVal = 'none';
+    syncEditAdasUi();
+  });
+  $('#edit-adas-unlimited').addEventListener('click', () => {
+    state.editAdasVal = 'unlimited';
+    syncEditAdasUi();
+  });
+  $('#edit-adas-skip').addEventListener('click', () => {
+    state.editAdasVal = null;
+    syncEditAdasUi();
+  });
+  $('#edit-adas-value').addEventListener('input', event => {
+    state.editAdasVal = event.target.value;
+    for (const id of ['none', 'unlimited', 'skip']) {
+      $('#edit-adas-' + id).classList.remove('on');
+    }
+  });
+  $('#edit-adas-presets').addEventListener('click', event => {
+    const btn = event.target.closest('[data-value]');
+    if (!btn) return;
+    state.editAdasVal = parseInt(btn.dataset.value, 10);
+    syncEditAdasUi();
+  });
+  $('#edit-verdict-auto').addEventListener('click', () => {
+    state.editVerdict = null;
+    syncEditVerdictUi();
+  });
+  $('#edit-verdict-match').addEventListener('click', () => {
+    state.editVerdict = 'match';
+    syncEditVerdictUi();
+  });
+  $('#edit-verdict-mismatch').addEventListener('click', () => {
+    state.editVerdict = 'mismatch';
+    syncEditVerdictUi();
+  });
 
   // rename sheet
   $('#btn-rename-save').addEventListener('click', saveRename);

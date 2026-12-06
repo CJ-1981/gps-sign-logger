@@ -7,6 +7,8 @@
  * are regenerated from this data.
  */
 
+import { applyMarkerEdit } from './core.js?v=1.0.21';
+
 const DB_NAME = 'gps-sign-logger';
 const DB_VERSION = 1;
 let dbPromise = null;
@@ -163,7 +165,9 @@ export const store = {
 /**
  * Replay the append-only event log into the current marker list. Mirrors the
  * desktop replay: add pushes, undo removes the marker it references (or the
- * last one for older logs without an id), clear_all empties the list.
+ * last one for older logs without an id), clear_all empties the list, and
+ * edit applies a patch (sign / adas / remark / manual verdict override) to
+ * the marker it references - the raw capture is never rewritten.
  */
 export function replayMarkers(events) {
   const markers = [];
@@ -179,6 +183,9 @@ export function replayMarkers(events) {
       }
     } else if (ev.type === 'clear_all') {
       markers.length = 0;
+    } else if (ev.type === 'edit' && ev.markerId && ev.patch) {
+      const m = markers.find(x => x.id === ev.markerId);
+      if (m) applyMarkerEdit(m, ev.patch);
     }
   }
   return markers;

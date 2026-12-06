@@ -161,6 +161,22 @@ Mismatch semantics are unchanged: a `mismatch` report opens a red segment; the
 next `match` closes it; an open segment at the end is a **miss**. Segment
 lengths are upper bounds on the ADAS display latency.
 
+### Marker editing and manual verdict override
+
+Every marker row in the session viewer has a pencil button opening an edit
+sheet: sign, ADAS display value, remark and an optional **verdict override**
+(Auto / Match / Mismatch). The override forces the verdict regardless of the
+ISA model - overrides are shown with a `*` on the badge and "manual" in the
+dashboard, and they feed into segments, stats and mismatch filters exactly
+like model verdicts.
+
+Edits are stored as append-only `edit` events in the raw layer (the original
+capture is never rewritten), so they survive reloads and crashes and appear
+in `<name>_raw.jsonl`. All derived exports reflect them: rebuilt labels and
+categories, CSV `verdict_override` column, KML `Verdict override:` line,
+summary `Manual verdict overrides:` count, dashboard badges. Editing also
+works while a session is still recording.
+
 ### Position source classification
 
 The live status chip (and the review/dashboard/summary) classify the position
@@ -185,7 +201,8 @@ IndexedDB stores four things:
 - `fixes` - append-only position stream (1 Hz, with accuracy; jumps/outliers
   flagged and excluded from the derived track);
 - `events` - append-only log of `session_start`, `add`, `undo`, `clear_all`,
-  `session_end`, each carrying the full marker;
+  `edit` (marker patches incl. verdict overrides), `session_end`, each
+  carrying the full marker;
 - `meta` - small preferences/bookkeeping.
 
 Markers on screen are a replay of the event log, exactly like the desktop tool

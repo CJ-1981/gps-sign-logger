@@ -7,7 +7,7 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.0.21-web';
+export const APP_VERSION = '1.1.0-web';
 export const APP_VERSION_BASE = '1.11.2';
 
 export const SPEED_VALUES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
@@ -138,6 +138,71 @@ export function reportVerdict(sign, adas) {
   return null;
 }
 
+/**
+ * Verdict for a marker, honouring a manual override stored by the edit
+ * feature (marker.verdictOverride: 'match' | 'mismatch' | null).
+ * Exported so every consumer (segments, stats, lists, KML, dashboard)
+ * scores overrides identically.
+ */
+export function markerVerdict(m) {
+  if (m.verdictOverride === 'match' || m.verdictOverride === 'mismatch') {
+    return m.verdictOverride;
+  }
+  return reportVerdict(m.sign, m.adas);
+}
+
+/** Category derived from a StVO sign code ('' -> no_sign). */
+export function signCategoryOf(sign) {
+  if (!sign) return 'no_sign';
+  if (sign.startsWith('Z274.1')) return 'zone';
+  if (sign.startsWith('Z274.2')) return 'zone';
+  if (sign.startsWith('Z274')) return 'limit';
+  if (sign.startsWith('Z278')) return 'end_limit';
+  return 'autobahn';   // Z282 / Z330 / Z331
+}
+
+/** Human sign label ('50 km/h', 'End of 50 km/h', 'No sign', ...). */
+export function signLabelOf(sign) {
+  for (const group of SIGN_GROUPS) {
+    for (const button of group.buttons) {
+      if (button.sign === (sign || '')) return button.label;
+    }
+  }
+  return sign || 'No sign';
+}
+
+/**
+ * Apply one edit patch {sign?, adas?, text?, verdictOverride?} to a marker
+ * in place and rebuild its derived fields (category, label). Used by the
+ * event replay (storage.replayMarkers) so edits survive reload/crash
+ * exactly like add/undo/clear do.
+ */
+export function applyMarkerEdit(marker, patch) {
+  if (!marker || !patch || typeof patch !== 'object') return marker;
+  const isRemark = marker.category === 'remark';
+  const { sign, adas, text, verdictOverride } = patch;
+  if (sign !== undefined) {
+    marker.sign = sign;
+    if (!isRemark) marker.category = signCategoryOf(sign);
+  }
+  if (adas !== undefined) marker.adas = adas;
+  if (text !== undefined) marker.text = text;
+  if (verdictOverride !== undefined) {
+    marker.verdictOverride =
+      (verdictOverride === 'match' || verdictOverride === 'mismatch')
+        ? verdictOverride
+        : null;
+  }
+  // rebuild the display label from the (possibly new) sign + adas value
+  if (!isRemark) {
+    marker.label = signLabelOf(marker.sign)
+      + (marker.adas !== null && marker.adas !== undefined
+        ? `  |  ADAS: ${adasText(marker.adas)}`
+        : '');
+  }
+  return marker;
+}
+
 /* --------------------------------------------------------------- geometry */
 
 export function haversineM(lat1, lon1, lat2, lon2) {
@@ -255,7 +320,7 @@ export function analyzeMismatches(track, markers) {
   const segments = [];
   let openSeg = null;
   for (const m of markers) {
-    const verdict = reportVerdict(m.sign, m.adas);
+    const verdict = markerVerdict(m);
     if (verdict === null) continue;
     const idx = nearestIdx(m.lat, m.lon);
     if (verdict === 'match') {
@@ -473,6 +538,9 @@ function markerDescription(m, segInfo) {
   }
   const tag = segmentTag(segInfo ? segInfo.get(m.id) : null);
   if (tag) desc += `\nSegment: ${tag}`;
+  if (m.verdictOverride) {
+    desc += `\nVerdict override: ${m.verdictOverride}`;
+  }
   if (m.text) desc += `\nRemark: ${m.text}`;
   return desc;
 }
@@ -665,7 +733,7 @@ export function buildKml(track, markers, name) {
 export function buildMarkersCsv(markers) {
   const rows = [['time', 'time_utc', 'lat', 'lon', 'gps_speed_kmh', 'hdop',
     'sats', 'category', 'sign', 'sign_value_kmh', 'label', 'remark',
-    'adas_shown', 'gap_kmh', 'accuracy_m']];
+    'adas_shown', 'gap_kmh', 'accuracy_m', 'verdict_override']];
   for (const m of markers) {
     const sv = signValueOf(m.sign);
     const expectsValue = (m.sign || '').startsWith('Z274')
@@ -679,6 +747,7 @@ export function buildMarkersCsv(markers) {
       m.label || '', m.text || '',
       m.adas === null || m.adas === undefined ? '' : m.adas, gap,
       m.acc === null || m.acc === undefined ? '' : Math.round(m.acc),
+      m.verdictOverride || '',
     ]);
   }
   return rows.map(r => r.map(csvField).join(',')).join('\r\n') + '\r\n';
@@ -696,10 +765,11 @@ export function computeStats(track, markers, rawFixCount = track.length) {
     distanceM += haversineM(track[i].lat, track[i].lon, track[i + 1].lat, track[i + 1].lon);
   }
   const segments = analyzeMismatches(track, markers);
-  let matched = 0, mismatched = 0;
+  let matched = 0, mismatched = 0, overrides = 0;
   const confusion = new Map();
   for (const m of markers) {
-    const verdict = reportVerdict(m.sign, m.adas);
+    const verdict = markerVerdict(m);
+    if (m.verdictOverride) overrides++;
     if (verdict === null) continue;
     if (verdict === 'match') matched++;
     else {
@@ -722,7 +792,7 @@ export function computeStats(track, markers, rawFixCount = track.length) {
   const totalMismatchM = segments.reduce((a, s) => a + s.length_m, 0);
   return {
     fixCount: track.length, rawFixCount, distanceM, medianAcc,
-    position: classifyTrackPosition(accs),
+    position: classifyTrackPosition(accs), overrides,
     segments, matched, mismatched, confusion, buckets,
     closed, medianClosed, totalMismatchM,
   };
@@ -785,6 +855,9 @@ export function buildSummary({ sessionName, connInfo, startedAt, endedAt,
       + `(${(100 * s.mismatched / (s.matched + s.mismatched)).toFixed(1)}%)`);
   } else {
     lines.push(`  mismatched: ${s.mismatched}`);
+  }
+  if (s.overrides) {
+    lines.push(`Manual verdict overrides: ${s.overrides}`);
   }
   lines.push(`Mismatch segments: ${s.segments.length}, total ${formatLength(s.totalMismatchM)}`);
   for (const b of MISMATCH_BUCKETS) {

@@ -7,7 +7,7 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.0.13-web';
+export const APP_VERSION = '1.0.15-web';
 export const APP_VERSION_BASE = '1.11.2';
 
 export const SPEED_VALUES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
@@ -109,6 +109,11 @@ export function adasText(adas) {
  * Limit signs (Z274, Z274.1 zone begin) expect the display to show their
  * value; end signs (Z278, Z274.2 zone end) expect NO explicit limit; a
  * 'no sign' report expects a silent display; value-less signs are neutral.
+ * Web delta vs desktop 1.11.2: a display showing 'unlimited' at an end sign
+ * or at a no-sign report is scored NEUTRAL (blue), not a mismatch - showing
+ * "no limit" there is not a fault, just not the explicit 'none' the strict
+ * model expects. Limit signs still expect their value, so 'unlimited' where
+ * 50 applies remains a mismatch.
  */
 export function reportVerdict(sign, adas) {
   const sv = signValueOf(sign);
@@ -118,10 +123,16 @@ export function reportVerdict(sign, adas) {
     if (!Number.isFinite(n)) return null;
     adas = n;
   }
-  if (!sign) return adas === 'none' ? 'match' : 'mismatch';
+  if (!sign) {
+    // no-sign report: silent display = match, 'unlimited' = neutral,
+    // any value = phantom limit
+    if (adas === 'none') return 'match';
+    return adas === 'unlimited' ? null : 'mismatch';
+  }
   if (sv === null) return null;
   if (sign.startsWith('Z278') || sign.startsWith('Z274.2')) {
-    return adas === 'none' ? 'match' : 'mismatch';
+    if (adas === 'none') return 'match';
+    return adas === 'unlimited' ? null : 'mismatch';
   }
   if (sign.startsWith('Z274')) return adas === sv ? 'match' : 'mismatch';
   return null;

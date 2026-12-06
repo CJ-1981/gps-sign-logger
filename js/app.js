@@ -7,15 +7,15 @@
  */
 
 import {
-  SIGN_GROUPS, SPEED_VALUES, APP_VERSION,
+  SIGN_GROUPS, SPEED_VALUES, APP_VERSION, signValueOf,
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
   formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.13';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.13';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.13';
+} from './core.js?v=1.0.15';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.15';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.15';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -160,6 +160,7 @@ function showScreen(name) {
   $('#screen-' + name).classList.remove('hidden');
   document.body.classList.toggle('on-live', name === 'live');
   closeAllSheets();
+  updateLastEntry();
   if (name === 'live') setTimeout(() => state.liveMap?.invalidateSize(), 60);
   if (name === 'review') setTimeout(() => state.reviewMap?.invalidateSize(), 80);
 }
@@ -230,7 +231,16 @@ function renderSignGroups() {
         + (group.category === 'zone' ? ' zone' : '')
         + (group.category === 'autobahn' ? ' other' : '')
         + (group.category === 'no_sign' ? ' wide-btn' : '');
-      b.textContent = button.text;
+      const useFace = ['limit', 'end_limit', 'zone'].includes(group.category)
+        || button.sign === 'Z282';
+      if (useFace) {
+        const arrow = (button.text.match(/[▸◂]/) || [null])[0];
+        b.innerHTML = signFaceSvg(button.sign, group.category)
+          + (arrow ? `<span class="arrow">${arrow}</span>` : '');
+        b.setAttribute('aria-label', button.label);
+      } else {
+        b.textContent = button.text;
+      }
       b.title = button.tip;
       b.dataset.sign = button.sign;
       b.dataset.label = button.label;
@@ -245,7 +255,7 @@ function renderSignGroups() {
 
 function renderAdasPresets() {
   const root = $('#adas-presets');
-  for (const v of [30, 50, 60, 70, 80, 90, 100, 110, 120, 130]) {
+  for (const v of SPEED_VALUES) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'btn';
@@ -253,6 +263,38 @@ function renderAdasPresets() {
     b.dataset.value = String(v);
     root.appendChild(b);
   }
+}
+
+/**
+ * Flat SVG face of a German speed sign so limit vs end-of-limit is
+ * distinguishable at a glance while driving: red ring = limit (Z274 /
+ * Z274.1), grey diagonal stripes = end (Z278 / Z274.2 / Z282). Zones carry
+ * the ZONE wordmark like the real signs.
+ */
+function signFaceSvg(sign, category) {
+  const v = signValueOf(sign);
+  const zone = category === 'zone';
+  const striped = category === 'end_limit' || sign.startsWith('Z274.2')
+    || sign === 'Z282';
+  const ring = striped
+    ? '<circle cx="20" cy="20" r="18.6" fill="#ffffff" stroke="#8d979e" stroke-width="1.8"/>'
+    : '<circle cx="20" cy="20" r="16.6" fill="#ffffff" stroke="#d40000" stroke-width="6.4"/>';
+  const stripes = striped
+    ? '<g style="clip-path:circle(46% at 50% 50%)" fill="#8d979e">'
+      + '<rect x="-8" y="7" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
+      + '<rect x="-8" y="17.3" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
+      + '<rect x="-8" y="27.6" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
+      + '</g>'
+    : '';
+  const num = v === null ? ''
+    : `<text x="20" y="${zone ? 23 : 25.5}" text-anchor="middle" `
+      + `font-family="Arial, Helvetica, sans-serif" font-size="${String(v).length > 2 ? 13 : 15.5}" `
+      + `font-weight="700" fill="#111111">${v}</text>`;
+  const zoneWord = zone
+    ? '<text x="20" y="30.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" '
+      + 'font-size="6.2" font-weight="700" fill="#111111" letter-spacing=".4">ZONE</text>'
+    : '';
+  return `<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">${ring}${stripes}${num}${zoneWord}</svg>`;
 }
 
 function openReport() {
@@ -649,6 +691,27 @@ function updateStatusLine() {
   $('#live-time').textContent = fmtClock(dur);
   $('#live-dist').textContent = formatLength(state.distanceM);
   $('#live-markers').textContent = `${state.markers.length} marker${state.markers.length === 1 ? '' : 's'}`;
+  updateLastEntry();
+}
+
+/** Desktop parity: persistent "last marker + running age" line; after an
+ *  undo it falls back to the previous marker automatically. */
+function updateLastEntry() {
+  const el = $('#last-entry');
+  if (!el) return;
+  const m = state.markers[state.markers.length - 1];
+  if (!m || !isLive()) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  const age = Math.max(0, Math.round((nowForSession() - m.t) / 1000));
+  const ageTxt = age < 60 ? `${age}s ago`
+    : `${Math.floor(age / 60)}m ${age % 60}s ago`;
+  el.textContent = `\u2713 ${m.label}  \u00b7  ${ageTxt}`;
+  el.title = `${m.time} local \u00b7 ${m.time_utc} UTC`
+    + (m.text ? `  \u00b7  ${m.text}` : '');
+  el.classList.remove('hidden');
 }
 
 function updateMarkerUI() {
@@ -2196,6 +2259,7 @@ async function init() {
     acceptFix,
     applyTheme,
     currentTheme,
+    reportVerdict,
   };
 }
 

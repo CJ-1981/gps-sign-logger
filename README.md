@@ -36,7 +36,7 @@ All phone views are 390×844; the session shown is the built-in demo drive
 | Sign sheet | ADAS sheet |
 |:---:|:---:|
 | ![Sign selection sheet](screenshots/03-sign-sheet-mobile.png) | ![ADAS display sheet](screenshots/04-adas-sheet-mobile.png) |
-| StVO sign groups: limits, end of limits, zones, Autobahn/other, no sign | What the display showed: value, none, unlimited or Skip, plus presets |
+| Sign faces as icons: red ring = limit, grey stripes = end, ZONE wordmark for zones; plus Autobahn/other and no sign | What the display showed: any limit value, none, unlimited or Skip, plus notes |
 
 | Live, landscape phone | Review |
 |:---:|:---:|
@@ -289,6 +289,13 @@ are worth knowing:
 - **No NMEA parsing / serial reconnect / remote-key learning / campaign merge**
   (the touch UI replaces the Bluetooth remote; multi-session merge is not
   implemented in the web version).
+- **Verdict delta vs desktop 1.11.2:** an ADAS display showing `unlimited` at an
+  end-of-limit sign (Z278 / Z274.2) or at a *no sign* report is scored
+  **neutral** (blue track, not scored) instead of a mismatch - showing "no
+  limit" there is not a fault. `none` still counts as match (closes a mismatch
+  segment), and limit signs still expect their exact value (`unlimited` where
+  50 applies stays a mismatch). Value-less signs (Z282/Z330/Z331) remain
+  neutral as on desktop.
 - **Background tabs are throttled** by mobile browsers, and some phones pause
   location when the screen locks. Keep the page in the foreground during a
   drive; the wake lock helps where supported. This is also why the demo drive

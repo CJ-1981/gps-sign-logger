@@ -236,6 +236,11 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   margin-left: auto; background: #17222d; color: #fff; border-radius: 7px;
   padding: 1px 8px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
 }
+.last-entry {
+  font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.last-entry b { color: var(--ink); font-weight: 600; }
 .map-wrap { position: relative; flex: 1 1 auto; min-height: 140px; }
 #map { position: absolute; inset: 0; background: var(--map-bg); }
 .map-btn {
@@ -388,9 +393,11 @@ textarea:focus, .adas-input-row input:focus { outline: 2px solid rgba(11, 107, 2
 .sign-btn {
   min-height: 52px; border-radius: 10px; border: 1px solid var(--line-strong);
   background: var(--surface); font-size: 17px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
   padding: 4px 2px; text-align: center; line-height: 1.05;
 }
+.sign-btn svg { width: 34px; height: 34px; flex: 0 0 auto; display: block; }
+.sign-btn .arrow { font-size: 13px; font-weight: 700; color: var(--muted); }
 .sign-btn:hover { border-color: var(--muted); }
 .sign-btn:active { background: var(--surface-2); transform: translateY(1px); }
 .sign-btn.wide-btn { grid-column: 1 / -1; font-size: 14px; min-height: 46px; }
@@ -475,6 +482,8 @@ body.on-live .toasts { bottom: calc(160px + var(--safe-b)); }
   .sheet-head { padding: 10px 12px 7px; }
   .sheet-body { padding: 8px 12px 12px; }
   .sign-btn { min-height: 44px; font-size: 15px; }
+  .sign-btn svg { width: 28px; height: 28px; }
+  .last-entry { display: none; }
   .sign-group { margin-top: 9px; }
   .adas-quick .btn { min-height: 42px; }
   .adas-input-row input { min-height: 46px; font-size: 20px; }

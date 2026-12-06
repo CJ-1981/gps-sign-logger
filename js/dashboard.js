@@ -8,7 +8,7 @@
 import {
   fmtClock, fmtLocal, formatLength,
   signColorHex, reportVerdict, adasText, MISMATCH_BUCKETS, POSITION_LABELS,
-} from './core.js?v=1.0.13';
+} from './core.js?v=1.0.15';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({

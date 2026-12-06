@@ -6,7 +6,7 @@
  * mobile data. The cache is capped at TILE_LIMIT entries, oldest first out.
  */
 
-const VERSION = '1.0.18';
+const VERSION = '1.0.20';
 const APP_CACHE = `gps-sign-logger-${VERSION}`;
 const TILE_CACHE = 'osm-tiles-v1';
 const TILE_LIMIT = 500;
@@ -14,13 +14,13 @@ const TILE_LIMIT = 500;
 const PRECACHE = [
   './',
   './index.html',
-  './styles.css?v=1.0.18',
+  './styles.css?v=1.0.20',
   './manifest.webmanifest',
-  './js/app.js?v=1.0.18',
-  './js/core.js?v=1.0.18',
-  './js/storage.js?v=1.0.18',
-  './js/dashboard.js?v=1.0.18',
-  './vendor/leaflet.js?v=1.0.18',
+  './js/app.js?v=1.0.20',
+  './js/core.js?v=1.0.20',
+  './js/storage.js?v=1.0.20',
+  './js/dashboard.js?v=1.0.20',
+  './vendor/leaflet.js?v=1.0.20',
   './vendor/leaflet.css',
   './icons/favicon-32.png',
   './icons/apple-touch-icon-180.png',

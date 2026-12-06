@@ -13,9 +13,9 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.0.18';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.18';
-import { buildDashboardHtml } from './dashboard.js?v=1.0.18';
+} from './core.js?v=1.0.20';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.0.20';
+import { buildDashboardHtml } from './dashboard.js?v=1.0.20';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -301,24 +301,31 @@ function signFaceSvg(sign, category) {
   const striped = category === 'end_limit' || sign.startsWith('Z274.2')
     || sign === 'Z282';
   const ring = striped
-    ? '<circle cx="20" cy="20" r="18.6" fill="#ffffff" stroke="#8d979e" stroke-width="1.8"/>'
-    : '<circle cx="20" cy="20" r="16.6" fill="#ffffff" stroke="#d40000" stroke-width="6.4"/>';
+    ? '<circle cx="20" cy="20" r="19.2" fill="#ffffff" stroke="#8d979e" stroke-width="1.6"/>'
+    : '<circle cx="20" cy="20" r="17.2" fill="#ffffff" stroke="#d40000" stroke-width="5.6"/>';
   const stripes = striped
-    ? '<g style="clip-path:circle(46% at 50% 50%)" fill="#8d979e">'
+    ? '<g style="clip-path:circle(48% at 50% 50%)" fill="#8d979e">'
       + '<rect x="-8" y="7" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
       + '<rect x="-8" y="17.3" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
       + '<rect x="-8" y="27.6" width="56" height="5.4" transform="rotate(-45 20 20)"/>'
       + '</g>'
     : '';
+  // striped faces put the digits on a clean white plate: grey stripes
+  // crossing the number made end-of-limit values hard to read at a glance.
+  // The plate is an ellipse wide enough for three-digit values.
+  const plate = striped && v !== null
+    ? `<ellipse cx="20" cy="${zone ? 24.5 : 20}" `
+      + `rx="${v > 99 ? 13.6 : 11.2}" ry="${zone ? 12.6 : 11.2}" fill="#ffffff"/>`
+    : '';
   const num = v === null ? ''
-    : `<text x="20" y="${zone ? 23 : 25.5}" text-anchor="middle" `
-      + `font-family="Arial, Helvetica, sans-serif" font-size="${String(v).length > 2 ? 13 : 15.5}" `
+    : `<text x="20" y="${zone ? 23 : 26}" text-anchor="middle" `
+      + `font-family="Arial, Helvetica, sans-serif" font-size="${String(v).length > 2 ? 14 : 17.5}" `
       + `font-weight="700" fill="#111111">${v}</text>`;
   const zoneWord = zone
-    ? '<text x="20" y="30.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" '
-      + 'font-size="6.2" font-weight="700" fill="#111111" letter-spacing=".4">ZONE</text>'
+    ? '<text x="20" y="31.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" '
+      + 'font-size="7" font-weight="700" fill="#111111" letter-spacing=".4">ZONE</text>'
     : '';
-  return `<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">${ring}${stripes}${num}${zoneWord}</svg>`;
+  return `<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">${ring}${stripes}${plate}${num}${zoneWord}</svg>`;
 }
 
 /* Blue-square pictograms: bridge-over-road = Autobahn (Z330), car =
@@ -354,14 +361,14 @@ function roadFaceSvg(sign) {
       + '</g>';
   const pict = motor ? carPict(fg) : motorwayPict(fg);
   return '<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">'
-    + `<rect x="1.4" y="1.4" width="37.2" height="37.2" rx="6" fill="${bg}" `
+    + `<rect x="0.8" y="0.8" width="38.4" height="38.4" rx="6.5" fill="${bg}" `
     + `stroke="${begin ? '#003f7a' : '#8d979e'}" stroke-width="1.6"/>${stripes}${pict}</svg>`;
 }
 
 /** 'none' glyph for the ADAS sheet: an empty display - plain disc, struck. */
 function adasNoneSvg() {
   return '<svg viewBox="0 0 40 40" aria-hidden="true" focusable="false">'
-    + '<circle cx="20" cy="20" r="18.4" fill="#ffffff" stroke="#8d979e" stroke-width="2.4"/>'
+    + '<circle cx="20" cy="20" r="19.2" fill="#ffffff" stroke="#8d979e" stroke-width="1.6"/>'
     + '<rect x="8" y="17.6" width="24" height="4.8" rx="2.4" fill="#8d979e" '
     + 'transform="rotate(-45 20 20)"/></svg>';
 }

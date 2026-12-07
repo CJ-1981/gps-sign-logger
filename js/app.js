@@ -11,13 +11,14 @@ import {
   adasText, reportVerdict, signColorHex, analyzeMismatches, haversineM,
   formatLength, computeStats, classifyAccuracy, POSITION_LABELS,
   segmentInfoByMarker, segmentTag, markerVerdict, applyMarkerEdit,
+  signLabelOf, parseDesktopEventsJsonl, parseNmeaRawLog,
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.2.0';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.2.0';
-import { buildDashboardHtml } from './dashboard.js?v=1.2.0';
-import { makeZip } from './zip.js?v=1.2.0';
+} from './core.js?v=1.3.0';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.0';
+import { buildDashboardHtml } from './dashboard.js?v=1.3.0';
+import { makeZip } from './zip.js?v=1.3.0';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -2084,6 +2085,135 @@ async function importRawFile(file) {
   toast('Raw log imported: ' + session.name);
 }
 
+/**
+ * Import picker entry: accepts web raw JSONL, a desktop *_events.jsonl,
+ * or a desktop pair (events + raw .txt log - the .txt rebuilds the track;
+ * without it the session imports with markers only and no track).
+ * Files are classified by content, not by name.
+ */
+async function importLoggerFiles(files) {
+  const kinds = [];
+  for (const file of files) {
+    const text = await file.text();
+    const head = text.split(/\r?\n/).find(l => l.trim())?.trim() || '';
+    let kind = 'unknown';
+    if (head.startsWith('{"action"')) kind = 'events';
+    else if (head.startsWith('{"type"')) kind = 'web';
+    else if (head.startsWith('[')) kind = 'txt';
+    else if (head.startsWith('time,time_utc')) kind = 'csv';
+    kinds.push({ file, text, kind });
+  }
+  const events = kinds.find(k => k.kind === 'events');
+  const web = kinds.find(k => k.kind === 'web');
+  const txt = kinds.find(k => k.kind === 'txt');
+
+  if (web && !events) {
+    await importRawFile(web.file);
+    return;
+  }
+  if (events) {
+    await importDesktopSession(events, txt);
+    return;
+  }
+  if (txt) {
+    toast('That is the raw NMEA log only - select the _events.jsonl too '
+      + '(then the .txt rebuilds the track).', 'warn', 6000);
+    return;
+  }
+  toast('Unrecognized file: pick a web raw JSONL or a desktop '
+    + '_events.jsonl (with the .txt log for the track).', 'warn', 6000);
+}
+
+/** 'YYYY-MM-DD HH:MM:SS' -> epoch ms (local clock by default, like desktop). */
+function parseDesktopTime(s, utc = false) {
+  if (!s) return null;
+  const t = Date.parse(s.replace(' ', 'T') + (utc ? 'Z' : ''));
+  return Number.isFinite(t) ? t : null;
+}
+
+async function importDesktopSession(eventsFile, rawFile) {
+  const actions = parseDesktopEventsJsonl(eventsFile.text);
+  if (!actions.some(a => a.kind === 'add')) {
+    toast('No reports found in that events file.', 'warn', 5000);
+    return;
+  }
+  let fixes = [];
+  let rawStats = null;
+  if (rawFile) {
+    const parsed = parseNmeaRawLog(rawFile.text);
+    fixes = parsed.fixes;
+    rawStats = parsed;
+  }
+  const id = uid();
+  const name = eventsFile.file.name
+    .replace(/_events\.jsonl$/i, '').replace(/\.jsonl$/i, '');
+  const sessionEvents = [];
+  let seq = 1;
+  let firstT = null;
+  let lastT = null;
+  for (const a of actions) {
+    if (a.kind === 'add') {
+      const t = parseDesktopTime(a.time) ?? parseDesktopTime(a.timeUtc, true) ?? 0;
+      const isRemark = a.category === 'remark';
+      const label = isRemark ? 'Remark'
+        : signLabelOf(a.sign)
+          + (a.adas !== null && a.adas !== undefined
+            ? `  |  ADAS: ${adasText(a.adas)}` : '');
+      const marker = {
+        id: uid(), category: a.category, sign: a.sign, label,
+        text: a.remark || '', lat: a.lat, lon: a.lon, t,
+        time: a.time, time_utc: a.timeUtc,
+        speed_kmh: Number.isFinite(a.speedKmh) ? a.speedKmh : null,
+        acc: null, hdop: a.hdop, sats: a.sats,
+        adas: a.adas === undefined ? null : a.adas,
+      };
+      sessionEvents.push({ type: 'add', marker, t,
+        time: a.time, time_utc: a.timeUtc, lat: a.lat, lon: a.lon,
+        sign: a.sign, category: a.category, label,
+        text: marker.text, adas: marker.adas, sessionId: id, seq: seq++ });
+      firstT = firstT ?? t;
+      lastT = t;
+    } else if (a.kind === 'undo') {
+      sessionEvents.push({ type: 'undo', t: Date.now(), sessionId: id, seq: seq++ });
+    } else if (a.kind === 'clear') {
+      sessionEvents.push({ type: 'clear_all', t: Date.now(), sessionId: id, seq: seq++ });
+    }
+  }
+  const storedFixes = fixes.map((f, i) => ({ ...f, sessionId: id, seq: i + 1 }));
+  if (storedFixes.length) {
+    firstT = Math.min(firstT ?? Infinity, storedFixes[0].t);
+    lastT = Math.max(lastT ?? -Infinity, storedFixes[storedFixes.length - 1].t);
+  }
+  const markers = replayMarkers(sessionEvents);
+  const track = deriveTrack(storedFixes);
+  const stats = computeStats(track, markers, storedFixes.length);
+  const session = {
+    id, name, createdAt: Date.now(),
+    startedAt: firstT ?? Date.now(), endedAt: lastT ?? Date.now(),
+    status: 'ended', demo: false,
+    source: rawFile ? 'desktop-import' : 'desktop-import (events only)',
+    positionSource: null,   // desktop logs carry HDOP/sats, not accuracy in m
+    fixCount: storedFixes.length, markerCount: markers.length,
+    distanceM: stats.distanceM,
+  };
+  try {
+    await store.putSession(session);
+    for (const f of storedFixes) await store.appendFix(f);
+    for (const e of sessionEvents) await store.appendEvent(e);
+  } catch (err) {
+    toast('Import failed: ' + err.message, 'warn', 5000);
+    return;
+  }
+  renderHomeSessions();
+  showReviewData({ session, fixes: storedFixes, events: sessionEvents,
+    markers, track, stats });
+  toast(`Imported ${name}: ${markers.length} markers`
+    + (storedFixes.length
+      ? `, ${storedFixes.length} fixes, ${formatLength(stats.distanceM)}`
+      : ' - no raw log, so no track')
+    + (rawStats && rawStats.bad ? `, ${rawStats.bad} bad checksums skipped` : ''));
+}
+
 /* ------------------------------------------------------------- wake lock */
 
 async function requestWakeLock() {
@@ -2402,9 +2532,9 @@ function bindEvents() {
     store.setMeta('mediaKeepAlive', state.mediaKeepAlive).catch(storageError);
   });
   $('#import-file').addEventListener('change', async event => {
-    const file = event.target.files?.[0];
+    const files = [...(event.target.files || [])];
     event.target.value = '';
-    if (file) await importRawFile(file);
+    if (files.length) await importLoggerFiles(files);
   });
 
   $('#btn-report').addEventListener('click', openReport);
@@ -2646,6 +2776,7 @@ async function init() {
     applyTheme,
     currentTheme,
     reportVerdict,
+    importLoggerFiles,
   };
 }
 

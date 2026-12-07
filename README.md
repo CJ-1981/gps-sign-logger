@@ -222,6 +222,25 @@ Sessions can be renamed with the pencil button in the session list or in the
 review header; the name drives export file names, the KML document name and
 the report titles.
 
+### Importing desktop sessions
+
+**Import…** accepts the desktop tool's `*_events.jsonl` directly; select the
+matching raw `*.txt` NMEA log together with it (multi-select) and the track is
+rebuilt from RMC/GGA sentences, so segments, distances and the map work like
+on a phone session. Files are classified by content:
+
+| Selection | Result |
+|---|---|
+| `*_events.jsonl` + `*.txt` | full session: markers, track, mismatch analysis, all exports |
+| `*_events.jsonl` only | markers and verdicts, no track (segments/distance empty) |
+| web `<name>_raw.jsonl` | web session import (as before) |
+| `*.txt` only | rejected with a hint (add the events file) |
+
+Desktop markers keep their HDOP/sats values (shown in CSV `hdop`/`sats`,
+KML "Fix quality" line); `undo`/`clear_all` replay identically. Imported
+sessions show `desktop-import` as source and can be edited, filtered and
+exported like any web session.
+
 ### Raw JSONL schema
 
 ```json

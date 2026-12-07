@@ -7,8 +7,9 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.2.0-web';
+export const APP_VERSION = '1.3.0-web';
 export const APP_VERSION_BASE = '1.11.2';
+export const KNOTS_TO_KMH = 1.852;   // from desktop gps_core
 
 export const SPEED_VALUES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130];
 
@@ -531,6 +532,10 @@ function markerDescription(m, segInfo) {
   if (m.acc !== null && m.acc !== undefined) {
     desc += `\nFix accuracy: \u00b1${Math.round(m.acc)} m`;
   }
+  if (Number.isFinite(m.hdop) || Number.isFinite(m.sats)) {
+    desc += `\nFix quality: HDOP ${Number.isFinite(m.hdop) ? m.hdop : '--'}`
+      + ` / ${Number.isFinite(m.sats) ? m.sats : '--'} sats`;
+  }
   if (m.adas !== null && m.adas !== undefined) {
     const shown = m.adas === 'none' ? 'none'
       : m.adas === 'unlimited' ? 'unlimited' : `${m.adas} km/h`;
@@ -743,7 +748,9 @@ export function buildMarkersCsv(markers) {
     rows.push([
       m.time, m.time_utc, m.lat.toFixed(6), m.lon.toFixed(6),
       m.speed_kmh === null || m.speed_kmh === undefined ? '' : m.speed_kmh.toFixed(1),
-      '', '', m.category || '', m.sign || '', sv === null ? '' : sv,
+      Number.isFinite(m.hdop) ? m.hdop : '',
+      Number.isFinite(m.sats) ? m.sats : '',
+      m.category || '', m.sign || '', sv === null ? '' : sv,
       m.label || '', m.text || '',
       m.adas === null || m.adas === undefined ? '' : m.adas, gap,
       m.acc === null || m.acc === undefined ? '' : Math.round(m.acc),
@@ -887,6 +894,155 @@ export function buildSummary({ sessionName, connInfo, startedAt, endedAt,
       + `(sign ${m0.sign || 'none'} vs ADAS ${adasText(m0.adas)})`);
   }
   return lines.join('\n');
+}
+
+/* ------------------------------------------------ desktop log import */
+
+/**
+ * Parse a desktop GPS Logger *_events.jsonl stream into ordered actions:
+ * {kind:'add', time, timeUtc, lat, lon, speedKmh, hdop, sats, category,
+ *  sign, adas, remark} | {kind:'undo'} | {kind:'clear'}.
+ * Mirrors gps_core.load_events_jsonl semantics (default action 'add',
+ * unknown actions ignored). Time strings keep the desktop format
+ * ('YYYY-MM-DD HH:MM:SS'), which matches the web marker format.
+ */
+export function parseDesktopEventsJsonl(text) {
+  const actions = [];
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s) continue;
+    let rec;
+    try { rec = JSON.parse(s); } catch { continue; }
+    if (!rec || typeof rec !== 'object') continue;
+    const action = typeof rec.action === 'string' ? rec.action : 'add';
+    if (action === 'undo') {
+      actions.push({ kind: 'undo' });
+    } else if (action === 'clear_all') {
+      actions.push({ kind: 'clear' });
+    } else if (action === 'add') {
+      actions.push({
+        kind: 'add',
+        time: rec.time_local || '',
+        timeUtc: rec.time_utc || '',
+        lat: Number(rec.lat), lon: Number(rec.lon),
+        speedKmh: Number.isFinite(+rec.speed_kmh) ? +rec.speed_kmh : null,
+        hdop: Number.isFinite(+rec.hdop) ? +rec.hdop : null,
+        sats: Number.isFinite(+rec.sats) ? +rec.sats : null,
+        category: rec.category || 'remark',
+        sign: rec.sign || '',
+        adas: rec.adas === undefined ? null : rec.adas,
+        remark: rec.remark || '',
+      });
+    }
+  }
+  return actions;
+}
+
+/** NMEA XOR checksum ('$....*HH'); lines without '*' pass (desktop rule). */
+function checksumOk(line) {
+  if (!line.startsWith('$')) return false;
+  const star = line.indexOf('*');
+  if (star === -1) return true;
+  const ck = line.slice(star + 1, star + 3);
+  if (!/^[0-9A-Fa-f]{2}$/.test(ck)) return false;
+  let xor = 0;
+  for (let i = 1; i < star; i++) xor ^= line.charCodeAt(i);
+  return xor === parseInt(ck, 16);
+}
+
+function parseRmc(line) {
+  try {
+    const parts = line.trim().split(',');
+    if (parts.length < 10 || !parts[0].endsWith('RMC')) return null;
+    if (parts[2] !== 'A') return null;           // 'A' = valid fix
+    let lat = parseInt(parts[3].slice(0, 2), 10) + parseFloat(parts[3].slice(2)) / 60;
+    if (parts[4] === 'S') lat = -lat;
+    let lon = parseInt(parts[5].slice(0, 3), 10) + parseFloat(parts[5].slice(3)) / 60;
+    if (parts[6] === 'W') lon = -lon;
+    const speedKmh = parts[7] ? parseFloat(parts[7]) * KNOTS_TO_KMH : 0;
+    let epochMs = null;
+    const d = parts[9] || '';
+    const tm = (parts[1] || '').slice(0, 6);
+    if (/^\d{6}$/.test(d) && /^\d{6}$/.test(tm)) {
+      // ddmmyy + hhmmss (receiver UTC clock)
+      const yy = +d.slice(4, 6);
+      const year = yy > 68 ? 1900 + yy : 2000 + yy;
+      epochMs = Date.UTC(year, +d.slice(2, 4) - 1, +d.slice(0, 2),
+        +tm.slice(0, 2), +tm.slice(2, 4), +tm.slice(4, 6));
+    }
+    return { lat, lon, speedKmh, epochMs };
+  } catch { return null; }
+}
+
+function parseGga(line) {
+  try {
+    const parts = line.trim().split(',');
+    if (parts.length < 10 || !parts[0].endsWith('GGA')) return null;
+    if (parts[6] === '0') return null;           // no fix
+    return {
+      alt: parts[9] ? parseFloat(parts[9]) : null,
+      sats: parts[7] ? parseInt(parts[7], 10) : null,
+      hdop: parts[8] ? parseFloat(parts[8]) : null,
+    };
+  } catch { return null; }
+}
+
+/**
+ * Rebuild the fix stream from a desktop raw .txt log - a port of
+ * gps_core.parse_raw_log. Lines are dual-stamped
+ * '[local | UTCZ] $SENTENCE*CS' (old format with only a local stamp and
+ * bare NMEA lines are accepted too). RMC sentences with a valid fix and
+ * checksum become fixes; the most recent GGA supplies alt/sats/hdop.
+ * Returns {fixes: [{t, lat, lon, alt, speed, acc: null}], sentences, bad}.
+ */
+export function parseNmeaRawLog(text) {
+  const fixes = [];
+  let lastAlt = null;
+  let sentences = 0;
+  let bad = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const s = raw.trim();
+    if (!s) continue;
+    let line = s;
+    let utcStamp = null;
+    if (s.startsWith('[')) {
+      const close = s.indexOf(']');
+      if (close > 0) {
+        const mt = s.slice(1, close).match(/^([^|]+?)(?:\|([^|]+?Z))?$/);
+        if (mt) {
+          utcStamp = (mt[2] || '').trim() || null;
+          line = s.slice(close + 1).trim();
+        }
+      }
+    }
+    if (!line.startsWith('$')) continue;
+    sentences++;
+    if (!checksumOk(line)) {
+      bad++;
+      continue;
+    }
+    const talker = line.slice(1, 6);
+    if (talker.endsWith('GGA')) {
+      const gga = parseGga(line);
+      if (gga) {
+        if (gga.alt !== null) lastAlt = gga.alt;
+      }
+    } else if (talker.endsWith('RMC')) {
+      const fix = parseRmc(line);
+      if (fix) {
+        let t = fix.epochMs;
+        if (t === null && utcStamp) {
+          t = Date.parse(utcStamp.replace(' ', 'T'));   // ISO UTC
+        }
+        if (t === null || !Number.isFinite(t)) continue;
+        fixes.push({
+          t, lat: fix.lat, lon: fix.lon, alt: lastAlt,
+          speed: fix.speedKmh / KNOTS_TO_KMH, acc: null,
+        });
+      }
+    }
+  }
+  return { fixes, sentences, bad };
 }
 
 /* ------------------------------------------------------ raw-layer helpers */

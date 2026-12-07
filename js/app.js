@@ -15,10 +15,10 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.3.0';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.0';
-import { buildDashboardHtml } from './dashboard.js?v=1.3.0';
-import { makeZip } from './zip.js?v=1.3.0';
+} from './core.js?v=1.3.1';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.1';
+import { buildDashboardHtml } from './dashboard.js?v=1.3.1';
+import { makeZip } from './zip.js?v=1.3.1';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -1813,6 +1813,19 @@ function renderReview() {
   renderReviewList();
 
   $('#btn-review-resume').classList.toggle('hidden', session.status !== 'active');
+
+  const note = $('#review-note');
+  if (session.source === 'desktop-import (events only)') {
+    note.innerHTML = '<b>Route not included.</b> This desktop session was '
+      + 'imported from its events file alone, so only the markers are here. '
+      + 'Re-import and select the raw <b>NMEA .txt log</b> together with the '
+      + '<b>_events.jsonl</b> to rebuild the driven route, distances and '
+      + 'mismatch segments.';
+    note.classList.remove('hidden');
+  } else {
+    note.classList.add('hidden');
+    note.textContent = '';
+  }
 
   renderReviewMap();
   $('#export-hint').textContent =

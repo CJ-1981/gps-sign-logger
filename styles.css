@@ -316,6 +316,12 @@ button.stat { font: inherit; text-align: left; cursor: pointer; }
 }
 .stat-btn.active .k { color: var(--red-dark); }
 .link-btn.active { color: var(--red); text-decoration: underline; }
+.import-note {
+  border: 1px solid #f0d9a8; background: var(--danger-soft); color: var(--ink);
+  border-radius: 11px; padding: 10px 12px; font-size: 13px;
+  margin-bottom: 12px; line-height: 1.5;
+}
+.import-note b { font-weight: 700; }
 .review-map-wrap {
   /* overflow:hidden zeroes the flex auto-minimum, so opt out of shrinking
      or the map collapses inside the scrolling review column */

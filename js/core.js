@@ -7,7 +7,7 @@
  * raw layer (fixes + events), which keeps the "raw vs derived" split intact.
  */
 
-export const APP_VERSION = '1.3.0-web';
+export const APP_VERSION = '1.3.1-web';
 export const APP_VERSION_BASE = '1.11.2';
 export const KNOTS_TO_KMH = 1.852;   // from desktop gps_core
 

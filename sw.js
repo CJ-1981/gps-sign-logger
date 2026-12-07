@@ -6,21 +6,22 @@
  * mobile data. The cache is capped at TILE_LIMIT entries, oldest first out.
  */
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const APP_CACHE = `gps-sign-logger-${VERSION}`;
-const TILE_CACHE = 'osm-tiles-v1';
+const TILE_CACHE = 'osm-tiles-v2';
 const TILE_LIMIT = 500;
 
 const PRECACHE = [
   './',
   './index.html',
-  './styles.css?v=1.1.1',
+  './styles.css?v=1.2.0',
   './manifest.webmanifest',
-  './js/app.js?v=1.1.1',
-  './js/core.js?v=1.1.1',
-  './js/storage.js?v=1.1.1',
-  './js/dashboard.js?v=1.1.1',
-  './vendor/leaflet.js?v=1.1.1',
+  './js/app.js?v=1.2.0',
+  './js/core.js?v=1.2.0',
+  './js/storage.js?v=1.2.0',
+  './js/dashboard.js?v=1.2.0',
+  './js/zip.js?v=1.2.0',
+  './vendor/leaflet.js?v=1.2.0',
   './vendor/leaflet.css',
   './icons/favicon-32.png',
   './icons/apple-touch-icon-180.png',
@@ -55,13 +56,19 @@ async function trimCache(cacheName, maxEntries) {
   }
 }
 
-/** Tiles: serve from cache when present; download (and store) only unseen ones. */
+/** Tiles: serve from cache when present; download (and store) only unseen ones.
+ *  Tiles are fetched CORS (OSM sends Access-Control-Allow-Origin: *) so the
+ *  stored bodies are readable - the dashboard export inlines them into the
+ *  report as data URIs; opaque <img> requests would store unreadable bodies. */
 async function cacheFirst(request, cacheName, limit) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   if (cached) return cached;
   try {
-    const response = await fetch(request);
+    const netReq = request.mode === 'no-cors'
+      ? new Request(request.url, { mode: 'cors', credentials: 'omit' })
+      : request;
+    const response = await fetch(netReq);
     if (response && (response.ok || response.type === 'opaque')) {
       cache.put(request, response.clone()).catch(() => {});
       trimCache(cacheName, limit).catch(() => {});

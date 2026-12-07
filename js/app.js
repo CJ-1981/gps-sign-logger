@@ -14,9 +14,10 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.1.1';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.1.1';
-import { buildDashboardHtml } from './dashboard.js?v=1.1.1';
+} from './core.js?v=1.2.0';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.2.0';
+import { buildDashboardHtml } from './dashboard.js?v=1.2.0';
+import { makeZip } from './zip.js?v=1.2.0';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -1675,7 +1676,7 @@ async function saveRename() {
     $('#review-title').textContent = name;
     $('#export-hint').textContent =
       `${filesPreview(name).join('  \u00b7  ')} are generated in the browser `
-      + 'from the raw fix/event layer. On phones, Share is used when available.';
+      + 'from the raw fix/event layer. ZIP all packs them into one archive.';
   }
   state.renameTarget = null;
   closeAllSheets();
@@ -1815,7 +1816,7 @@ function renderReview() {
   renderReviewMap();
   $('#export-hint').textContent =
     `${filesPreview(session.name).join('  \u00b7  ')} are generated in the browser `
-    + 'from the raw fix/event layer. On phones, Share is used when available.';
+    + 'from the raw fix/event layer. ZIP all packs them into one archive.';
 }
 
 function renderReviewList() {
@@ -1947,7 +1948,9 @@ async function makeExport(kind) {
       files.push(...await makeExport('summary'));
       files.push(...await makeExport('dashboard'));
       files.push(...await makeExport('raw'));
-      return files;
+      const enc = new TextEncoder();
+      const blob = await makeZip(files.map(f => ({ name: f.name, data: enc.encode(f.text) })));
+      return [{ name: `${base}_exports.zip`, blob, mime: 'application/zip' }];
     }
     default:
       return [];
@@ -1955,7 +1958,7 @@ async function makeExport(kind) {
 }
 
 async function downloadFile(file) {
-  const blob = new Blob([file.text], { type: file.mime });
+  const blob = file.blob || new Blob([file.text], { type: file.mime });
   try {
     if (navigator.canShare && navigator.canShare({
       files: [new File([blob], file.name, { type: file.mime })],
@@ -1993,17 +1996,23 @@ async function runExport(kind) {
   }
   if (!files.length) return;
 
+  const toFile = f => new File([f.blob ?? f.text], f.name, { type: f.mime });
+
   if (kind === 'all') {
+    // single zip: share it on phones, download it everywhere else
     try {
-      const fileObjs = files.map(f => new File([f.text], f.name, { type: f.mime }));
+      const fileObjs = files.map(toFile);
       if (navigator.canShare && navigator.canShare({ files: fileObjs })) {
         await navigator.share({ files: fileObjs, title: exportBaseName() });
-        toast('Shared ' + files.length + ' files');
+        toast('Shared ' + files[0].name);
         return;
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
     }
+    const how = await downloadFile(files[0]);
+    if (how) toast(how === 'shared' ? 'Shared ' + files[0].name : 'Saved ' + files[0].name);
+    return;
   }
 
   let shared = 0, downloaded = 0;

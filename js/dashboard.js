@@ -9,7 +9,7 @@ import {
   fmtClock, fmtLocal, formatLength,
   signColorHex, reportVerdict, markerVerdict, adasText, MISMATCH_BUCKETS,
   POSITION_LABELS, segmentInfoByMarker,
-} from './core.js?v=1.1.1';
+} from './core.js?v=1.2.0';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -112,9 +112,29 @@ const VIEWER_JS = `
 (function(){
   var D = window.__GPS_DATA__;
   var map = L.map('map', {zoomControl:true, attributionControl:true});
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
+  var isFile = location.protocol === 'file:';
+  var TRANSPARENT = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=';
+  if (D.tiles) {
+    // offline background embedded at export time (from the app tile cache)
+    var gl = L.gridLayer({tileSize:256, maxNativeZoom:D.zoom, maxZoom:19,
+      attribution:'&copy; OpenStreetMap contributors'});
+    gl.createTile = function(coords){
+      var img = document.createElement('img');
+      img.src = D.tiles[coords.z + '/' + coords.x + '/' + coords.y] || TRANSPARENT;
+      return img;
+    };
+    gl.addTo(map);
+  } else if (!isFile) {
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+  } else {
+    // file:// carries no Referer -> OSM answers with blocked-error tiles;
+    // show the vector data on a plain background instead.
+    var chips = document.querySelector('.chips');
+    if (chips) chips.insertAdjacentHTML('beforeend',
+      '<span class="chip">map background offline: no tiles</span>');
+  }
   var all = [];
   if (D.track.length) {
     var track = L.polyline(D.track, {color:'#0b6bcb', weight:4, opacity:.9}).addTo(map);
@@ -147,7 +167,11 @@ const VIEWER_JS = `
     all.push([m.lat, m.lon]);
     return {mk:mk, data:m};
   });
-  if (all.length) map.fitBounds(all, {padding:[25,25]});
+  if (D.tiles) {
+    map.setView([D.center[0], D.center[1]], D.zoom);
+  } else if (all.length) {
+    map.fitBounds(all, {padding:[25,25]});
+  }
 
   var tbody = document.getElementById('rows');
   var sel = document.getElementById('filter');
@@ -190,6 +214,105 @@ const VIEWER_JS = `
   render();
 })();
 `;
+
+/* --- offline map background ------------------------------------------------
+ * OSM's tile policy blocks requests that carry no HTTP Referer - which is
+ * exactly what happens when the report is opened from file:// (the "Access
+ * blocked" tiles). At export time we therefore harvest the tiles covering
+ * the track from the app's service-worker tile cache (cache-first since
+ * 1.0.13, so the drive's tiles are usually present) and inline them as
+ * data URIs; the viewer then draws them through a custom grid layer and
+ * never contacts the network. Without cached tiles the viewer simply drops
+ * the tile layer on file:// instead of showing blocked-error tiles. */
+
+function lngToTileX(lng, z) {
+  return Math.floor(((lng + 180) / 360) * 2 ** z);
+}
+
+function latToTileY(lat, z) {
+  const r = (lat * Math.PI) / 180;
+  return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2)
+    * 2 ** z);
+}
+
+async function harvestTiles(data) {
+  const pts = data.track
+    .concat(data.segments.flatMap(s => s.coords))
+    .concat(data.markers.map(m => [m.lat, m.lon]));
+  if (!pts.length || typeof caches === 'undefined') return null;
+  let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+  for (const [lat, lng] of pts) {
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  }
+  const lngSpan = Math.max(maxLng - minLng, 1e-4);
+  let z = Math.round(Math.log2(700 / (256 * (lngSpan / 360))));
+  z = Math.max(10, Math.min(16, z));
+  const maxTiles = 320;
+  const maxBytes = 10 * 1024 * 1024;
+  let x0, x1, y0, y1, count;
+  for (;;) {
+    const m = 1;   // one tile of context around the track
+    x0 = Math.max(0, lngToTileX(minLng, z) - m);
+    x1 = Math.min(2 ** z - 1, lngToTileX(maxLng, z) + m);
+    y0 = Math.max(0, latToTileY(maxLat, z) - m);
+    y1 = Math.min(2 ** z - 1, latToTileY(minLat, z) + m);
+    count = (x1 - x0 + 1) * (y1 - y0 + 1);
+    if (count > maxTiles && z > 10) z--;
+    else break;
+  }
+  if (!count || count > maxTiles) return null;
+  const cache = (typeof caches !== 'undefined')
+    ? await caches.open('osm-tiles-v2').catch(() => null)
+    : null;
+  const toDataUri = blob => new Promise(resolve => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => resolve(null);
+    fr.readAsDataURL(blob);
+  });
+  const tileDataUri = async url => {
+    // cached bodies are readable (the SW stores tiles as CORS responses);
+    // if the tile is not cached yet, fetch it live with CORS - OSM allows
+    // cross-origin reads. Offline with no cached tile -> null.
+    try {
+      const resp = cache && await cache.match(url);
+      if (resp) {
+        const blob = await resp.blob();
+        if (blob && blob.size) return await toDataUri(blob);
+      }
+    } catch { /* fall through to network */ }
+    try {
+      const resp = await fetch(url, { mode: 'cors' });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        if (blob && blob.size) return await toDataUri(blob);
+      }
+    } catch { /* offline */ }
+    return null;
+  };
+  try {
+    const tiles = {};
+    let bytes = 0;
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        const url = 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
+        const dataUri = await tileDataUri(url);
+        if (dataUri) {
+          tiles[z + '/' + x + '/' + y] = dataUri;
+          bytes += dataUri.length;
+        }
+        if (bytes > maxBytes) return null;
+      }
+    }
+    if (Object.keys(tiles).length < 4) return null;   // too sparse to help
+    return { tiles, zoom: z, center: [(minLat + maxLat) / 2, (minLng + maxLng) / 2] };
+  } catch {
+    return null;
+  }
+}
 
 function buildPieces(track, markers, stats) {
   const segInfo = segmentInfoByMarker(stats.segments);
@@ -234,6 +357,12 @@ export async function buildDashboardHtml({ sessionName, startedAt, endedAt, trac
     vendorText('../vendor/leaflet.js'),
   ]);
   const data = buildPieces(track, markers, stats);
+  const harvested = await harvestTiles(data);
+  if (harvested) {
+    data.tiles = harvested.tiles;
+    data.zoom = harvested.zoom;
+    data.center = harvested.center;
+  }
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
   const durS = Math.max(0, Math.round(((endedAt || Date.now())
     - (startedAt || Date.now())) / 1000));
@@ -247,6 +376,7 @@ export async function buildDashboardHtml({ sessionName, startedAt, endedAt, trac
     stats.position
       ? `<span class="chip">position <b>${escapeHtml(POSITION_LABELS[stats.position.source]
         || stats.position.source)}</b></span>` : '',
+    harvested ? '<span class="chip">map <b>offline tiles</b></span>' : '',
   ].join('');
 
   const bucketRows = MISMATCH_BUCKETS

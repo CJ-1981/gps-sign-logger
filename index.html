@@ -23,7 +23,7 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=1.1.1">
+<link rel="stylesheet" href="styles.css?v=1.2.0">
 </head>
 <body>
 
@@ -76,7 +76,7 @@
         <div id="session-list" class="session-list"></div>
       </div>
 
-      <p class="footnote"><span id="app-version">v1.1.1-web</span> &middot;
+      <p class="footnote"><span id="app-version">v1.2.0-web</span> &middot;
         <a href="https://github.com/CJ-1981/gps-sign-logger" target="_blank" rel="noopener">source on GitHub</a> &middot;
         data never leaves this device</p>
     </section>
@@ -161,7 +161,7 @@
           <button class="btn" data-export="summary">Summary</button>
           <button class="btn" data-export="dashboard">Dashboard HTML</button>
           <button class="btn" data-export="raw">Raw JSONL</button>
-          <button class="btn primary" data-export="all">Share all</button>
+          <button class="btn primary" data-export="all" title="All five exports in one zip archive">ZIP all</button>
         </div>
         <p class="hint" id="export-hint">Files are generated in the browser from the raw
           fix/event layer. On phones, &ldquo;Share&rdquo; is used when available.</p>
@@ -393,7 +393,7 @@
   </div>
 </section>
 
-<script src="vendor/leaflet.js?v=1.1.1"></script>
-<script type="module" src="js/app.js?v=1.1.1"></script>
+<script src="vendor/leaflet.js?v=1.2.0"></script>
+<script type="module" src="js/app.js?v=1.2.0"></script>
 </body>
 </html>

@@ -79,7 +79,8 @@ without configuration.
 Asset URLs carry a `?v=` cache-busting version and the service worker a
 `VERSION` string. **Bump both together on every deploy** — the `?v=` appears in
 `index.html`, in the `sw.js` precache list **and in the ES-module import
-specifiers inside `js/app.js` / `js/dashboard.js`** (a fresh `app.js` must
+specifiers inside `js/app.js` / `js/dashboard.js` / `js/storage.js`** (`zip.js`
+and `core.js` imports count too) (a fresh `app.js` must
 never link a stale `core.js` from the HTTP cache). Without the bump, a
 previously installed service worker may serve stale assets for one extra
 navigation.
@@ -120,8 +121,8 @@ miss, and a remark).
    pick the sign, then pick the ADAS value - **none**, **unlimited**, a number,
    or **Skip**. Notes can be added on either step and are stored together.
 5. **Stop logging** → review screen with stats, map (red mismatch segments),
-   marker table and exports. On phones, **Share all** uses the system share
-   sheet when available.
+   marker table and exports. **ZIP all** produces one archive (shared via the
+   system share sheet on phones, downloaded as a single file elsewhere).
 
 ### Keyboard (desktop or a Bluetooth keyboard)
 
@@ -147,14 +148,16 @@ The pending key buffer is shown in the status bar and clears after 3 s.
 
 ## Outputs
 
-All derived files are generated on export from the raw layer:
+All derived files are generated on export from the raw layer; **ZIP all**
+packs the five files into a single `<name>_exports.zip` (deflated in the
+browser, no third-party code) and shares or downloads it as one item:
 
 | File | Content |
 |---|---|
 | `<name>.kml` | Track (blue), red mismatch segments in length-bucket folders, markers grouped by category, embedded flat PNG icons. Same structure as the desktop KML. |
 | `<name>_markers.csv` | Desktop's 14 columns plus a trailing `accuracy_m` column; `hdop`/`sats` stay empty (not exposed by the browser). |
 | `<name>_summary.txt` | Same layout as the desktop summary (duration, distance, marker counts, ISA statistics, latency buckets, confusion pairs). |
-| `<name>_dashboard.html` | Self-contained offline dashboard (Leaflet inlined) with map, stats, filterable marker table and popups. |
+| `<name>_dashboard.html` | Self-contained offline dashboard (Leaflet inlined) with map, stats, filterable marker table and popups. The map background carries the session's OSM tiles **embedded as data URIs** (harvested from the app's tile cache / one CORS pass at export time), so the report renders with a full map from `file://` and offline - opening it locally no longer triggers OSM's Referer-based "access blocked" tiles. Without embedded tiles a `file://` report shows the vector data on a plain background and a note. |
 | `<name>_raw.jsonl` | Portable raw layer: one session record, then fixes and events. Import it with **Import raw…** to rebuild every derived file with the current logic. |
 
 Mismatch semantics are unchanged: a `mismatch` report opens a red segment; the

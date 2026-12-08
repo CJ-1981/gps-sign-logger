@@ -265,7 +265,7 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   border-radius: 12px; min-height: 64px; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 1px;
 }
-.round span { font-size: 20px; line-height: 1; }
+.round span { font-size: 28px; line-height: 1; }
 .round em { font-style: normal; font-size: 10.5px; color: #9fb0bf; text-transform: uppercase; letter-spacing: .05em; }
 .round:active { background: #253544; }
 .report-btn {
@@ -519,8 +519,8 @@ body.on-live .toasts { bottom: calc(160px + var(--safe-b)); }
   .fix-pill { font-size: 10px; padding: 2px 7px; }
   .status-row2 { font-size: 11.5px; gap: 9px; }
   .actionbar { padding: 6px 10px 5px; gap: 8px; }
-  .round { min-height: 48px; }
-  .round span { font-size: 17px; }
+  .round { min-height: 50px; }
+  .round span { font-size: 24px; }
   .report-btn { min-height: 54px; }
   .report-btn strong { font-size: 17px; }
   .report-btn span { font-size: 10.5px; }

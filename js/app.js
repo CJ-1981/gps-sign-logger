@@ -15,10 +15,10 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.3.2';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.2';
-import { buildDashboardHtml } from './dashboard.js?v=1.3.2';
-import { makeZip } from './zip.js?v=1.3.2';
+} from './core.js?v=1.3.3';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.3';
+import { buildDashboardHtml } from './dashboard.js?v=1.3.3';
+import { makeZip } from './zip.js?v=1.3.3';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];

@@ -15,10 +15,10 @@ import {
   buildKml, buildMarkersCsv, buildSummary,
   buildRawJsonl, parseRawJsonl, fmtLocal, fmtUtc, fmtClock, fmtDate,
   sessionNameFor,
-} from './core.js?v=1.3.1';
-import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.1';
-import { buildDashboardHtml } from './dashboard.js?v=1.3.1';
-import { makeZip } from './zip.js?v=1.3.1';
+} from './core.js?v=1.3.2';
+import { store, replayMarkers, deriveTrack } from './storage.js?v=1.3.2';
+import { buildDashboardHtml } from './dashboard.js?v=1.3.2';
+import { makeZip } from './zip.js?v=1.3.2';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -1998,8 +1998,41 @@ async function downloadFile(file) {
   return 'downloaded';
 }
 
+/** Mark the export grid busy: spinner on the clicked button, others dimmed. */
+function setExportBusy(kind, busy) {
+  const grid = $('.export-grid');
+  if (!grid) return;
+  const btn = grid.querySelector(`[data-export="${kind}"]`);
+  for (const b of grid.querySelectorAll('[data-export]')) b.disabled = busy;
+  if (!btn) return;
+  if (busy) {
+    btn.dataset.origHtml = btn.innerHTML;
+    btn.classList.add('busy');
+    const label = kind === 'all' ? 'Zipping'
+      : kind === 'dashboard' ? 'Building' : 'Exporting';
+    btn.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${label}…</span>`;
+  } else {
+    btn.classList.remove('busy');
+    if (btn.dataset.origHtml) {
+      btn.innerHTML = btn.dataset.origHtml;
+      delete btn.dataset.origHtml;
+    }
+  }
+}
+
 async function runExport(kind) {
   if (!state.review) return;
+  setExportBusy(kind, true);
+  try {
+    // yield once so the spinner paints before the synchronous export work
+    await new Promise(r => setTimeout(r, 30));
+    await runExportInner(kind);
+  } finally {
+    setExportBusy(kind, false);
+  }
+}
+
+async function runExportInner(kind) {
   let files;
   try {
     files = await makeExport(kind);

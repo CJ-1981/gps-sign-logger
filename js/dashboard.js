@@ -9,7 +9,7 @@ import {
   fmtClock, fmtLocal, formatLength,
   signColorHex, reportVerdict, markerVerdict, adasText, MISMATCH_BUCKETS,
   POSITION_LABELS, segmentInfoByMarker,
-} from './core.js?v=1.3.1';
+} from './core.js?v=1.3.2';
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({
